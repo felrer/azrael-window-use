@@ -149,3 +149,22 @@ test('simultaneous lazy proxies launch one real host and reconnect after drained
   assert.equal(z.version, '2.0.0'); assert.notEqual(z.pid, x.pid);
   const again = await a.call('a', 'identity'); assert.equal(again.pid, z.pid);
 });
+
+test('Windows ownership spans registries and is released after service drain', { skip: process.platform !== 'win32' }, async t => {
+  const { acquire } = require('../src/windows-service-ownership.cjs');
+  const a = await fixture(t), b = await fixture(t);
+  const scope = { ...registry.windowsIdentity(), desktop: 'test-' + crypto.randomUUID() };
+  const release = await acquire(scope);
+  a.cleanup.push(release);
+  const host = await createSharedService({ ...a, createSession() {}, releaseOwnership: release });
+  a.cleanup.push(() => host.close());
+  await assert.rejects(acquire({ ...scope, desktop: scope.desktop.toUpperCase() }), { code: 'service_busy' });
+  const distinct = await acquire({ ...scope, desktop: scope.desktop + '-other' });
+  await distinct();
+  await host.close();
+  const nextRelease = await acquire(scope);
+  b.cleanup.push(nextRelease);
+  const next = await createSharedService({ ...b, createSession() {}, releaseOwnership: nextRelease });
+  b.cleanup.push(() => next.close());
+  assert.notEqual(next.address, host.address);
+});

@@ -8,6 +8,8 @@ Azrael Window Use has one service implementation, distributed either with Azrael
 
 The MCP server identity remains `az_window_use`. MCP configuration keys and tool namespaces remain client routing identities; equal names alone do not share a service. Private authenticated local IPC performs service discovery and connection. No network listener or model-facing service administration tools are introduced. Same-user IPC is an application boundary, not isolation from arbitrary code already running as that user.
 
+On packaged Windows builds, the service worker reserves an OS named pipe derived from the user SID, login session and desktop before initializing shared settings or accepting calls. This ownership is independent of the registry directory and profile. The normal launch uses the default desktop registry; a mismatched inherited directory is rejected rather than treated as a second service. A separate profile does not grant another input owner on the same desktop. During a verified drain, the owner pipe is released only after the old endpoint and input resources are closed. Older binaries do not acquire the owner pipe and require an explicit, verified rollout transition.
+
 ## Sessions and UI
 
 Each authenticated connection receives isolated session identities, observations, temporary permissions, cursor identity and occupancy ownership. A client-supplied display name or conversation ID grants no authority. Closing one connection cancels its requests and releases its owned resources, without exiting the service or revoking other clients' grants. Persistent settings, protected apps, saved app grants and the global Stop state belong to the shared service.

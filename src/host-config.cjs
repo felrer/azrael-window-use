@@ -16,6 +16,15 @@ function configuration(argv=process.argv.slice(2),env=process.env) {
   const appData=process.platform==='win32'?(env.APPDATA||path.join(os.homedir(),'AppData/Roaming')):process.platform==='darwin'?path.join(os.homedir(),'Library/Application Support'):(env.XDG_CONFIG_HOME||path.join(os.homedir(),'.config'));
   const directory=explicitProfile||path.join(appData,'Azrael Window Use MCP');
   const args=['--shared-service',...(!packaged?['--runtime-directory',runtimeDirectory]:[]),...(explicitProfile?['--user-data-dir',directory]:[])];
-  return {packaged,resources,appRoot,executable,node,runtimeDirectory,directory,args,sharedDirectory:env.AZ_WINDOW_USE_SHARED_DIRECTORY||(explicitProfile?path.join(directory,'shared'):require('./service-registry.cjs').defaultDirectory()),version:require(path.join(appRoot,'package.json')).version};
+  const registry = require('./service-registry.cjs');
+  const profileDirectory = explicitProfile ? path.join(directory,'shared') : undefined;
+  const packagedWindows = packaged && process.platform === 'win32';
+  const sharedDirectory = packagedWindows ? profileDirectory || registry.defaultDirectory()
+    : env.AZ_WINDOW_USE_SHARED_DIRECTORY || profileDirectory || registry.defaultDirectory();
+  if (packagedWindows && env.AZ_WINDOW_USE_SHARED_DIRECTORY &&
+      registry.addressFor(env.AZ_WINDOW_USE_SHARED_DIRECTORY) !== registry.addressFor(sharedDirectory)) {
+    throw registry.error('invalid_registry', 'Window Use launch directory does not match this Windows desktop');
+  }
+  return {packaged,resources,appRoot,executable,node,runtimeDirectory,directory,args,sharedDirectory,version:require(path.join(appRoot,'package.json')).version};
 }
 module.exports={configuration};
