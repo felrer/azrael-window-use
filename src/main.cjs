@@ -85,12 +85,15 @@ async function runHost({config=configuration()}={}) {
   }
   const candidate=createCandidate(config);
   if(!process.argv.includes('--shared-service')){const client=createServiceClient({directory:config.sharedDirectory,candidate});try{await client.ensure();await client.call('settings-'+require('node:crypto').randomUUID(),'service.showSettings',{});}finally{await client.dispose();}return;}
-  transport=createHostTransport({async receive(request){
-    switch(request.method){case 'snapshot':return snapshot(request.view);case 'command':return command(request.view,request.params);case 'closed':if(request.view==='approval')denyPending();return null;case 'stop':permissions.stop();return null;case 'shutdown':setImmediate(()=>void shutdown());return null;}
-  },onDisconnect:()=>shutdown()});
-  icons=createAppIcons({directory:path.join(config.directory,'cache/app-icons'),getFileIcon:async(executable,options)=>{const url=await transport.native('getFileIcon',{executable,...options});return {isEmpty:()=>!url,toDataURL:()=>url};},changed:broadcast});
-  agentOverlay=require('./agent-overlay.cjs').createAgentOverlay({send:transport.send});
-  try{
+  const releaseOwnership = config.packaged && process.platform === 'win32'
+    ? await require('./windows-service-ownership.cjs').acquire()
+    : undefined;
+  try {
+    transport=createHostTransport({async receive(request){
+      switch(request.method){case 'snapshot':return snapshot(request.view);case 'command':return command(request.view,request.params);case 'closed':if(request.view==='approval')denyPending();return null;case 'stop':permissions.stop();return null;case 'shutdown':setImmediate(()=>void shutdown());return null;}
+    },onDisconnect:()=>shutdown()});
+    icons=createAppIcons({directory:path.join(config.directory,'cache/app-icons'),getFileIcon:async(executable,options)=>{const url=await transport.native('getFileIcon',{executable,...options});return {isEmpty:()=>!url,toDataURL:()=>url};},changed:broadcast});
+    agentOverlay=require('./agent-overlay.cjs').createAgentOverlay({send:transport.send});
     permissions=new PermissionService({directory:config.directory,selfExecutables:[config.node,config.executable]});
     permissions.on('change',broadcast);permissions.on('approval',()=>show('approval'));
     service=await createSharedService({directory:config.sharedDirectory,candidate,
@@ -99,9 +102,9 @@ async function runHost({config=configuration()}={}) {
         try{runtime=createRuntime({runtimeDirectory:config.runtimeDirectory,directory:config.directory,permissions:sessionPermissions,log,sessionId:id,authorize:options.authorizationRequired===true?authorize:undefined,workspacePath:options.workspacePath,workspaceName:options.workspaceName,codexHome:options.codexHome,emit,visualizer:agentOverlay});}catch(error){sessionPermissions.dispose();throw error;}
         sessionPermissions.on('change',broadcast);sessionPermissions.on('approval',()=>show('approval'));
         const entry={permissions:sessionPermissions,call:(method,args,signal,context)=>runtime.call(method,args,signal,context),async dispose(){sessions.delete(id);try{await runtime.dispose();}finally{sessionPermissions.dispose();broadcast();}}};sessions.set(id,entry);broadcast();return entry;
-      },shutdown:()=>shutdown(true),onClosed:()=>transport.send({event:'shutdown'}),showSettings:()=>show('settings'),log});
+      },shutdown:()=>shutdown(true),onClosed:()=>transport.send({event:'shutdown'}),showSettings:()=>show('settings'),releaseOwnership,log});
     if(closing)await service.close();else broadcast();
-  }catch(error){await shutdown();throw error;}
+  }catch(error){await shutdown();await releaseOwnership?.();throw error;}
   process.once('SIGINT',()=>void shutdown());process.once('SIGTERM',()=>void shutdown());
   const fatal=error=>{log('error','app','uncaught_exception',{code:error?.code});permissions?.stop();void shutdown();};
   process.once('uncaughtException',fatal);process.once('unhandledRejection',fatal);

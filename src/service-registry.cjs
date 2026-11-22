@@ -9,7 +9,17 @@ const { spawn } = require('node:child_process');
 const PROTOCOL = 1;
 const SCHEMA = 1;
 function error(code, message) { return Object.assign(new Error(message), { code }); }
-let desktopScope;
+let windowsScope;
+function windowsIdentity() {
+  if (!windowsScope) {
+    const query = `Add-Type -TypeDefinition 'using System;using System.Text;using System.Runtime.InteropServices;public static class AzWindowDesktop{[DllImport("user32.dll")]public static extern IntPtr GetThreadDesktop(uint id);[DllImport("kernel32.dll")]public static extern uint GetCurrentThreadId();[DllImport("user32.dll",CharSet=CharSet.Unicode,SetLastError=true)]public static extern bool GetUserObjectInformation(IntPtr h,int n,StringBuilder b,uint l,out uint needed);}';$b=New-Object System.Text.StringBuilder 256;$n=0;$d=[AzWindowDesktop]::GetThreadDesktop([AzWindowDesktop]::GetCurrentThreadId());if(-not [AzWindowDesktop]::GetUserObjectInformation($d,2,$b,512,[ref]$n)){throw 'Desktop identity unavailable'};[System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value+'|'+[System.Diagnostics.Process]::GetCurrentProcess().SessionId+'|'+$b.ToString()`;
+    const value = execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', query], { encoding: 'utf8', windowsHide: true }).trim();
+    const match = /^(S-1-(?:\d+-)*\d+)\|(\d+)\|([^\r\n|]+)$/.exec(value);
+    if (!match) throw error('desktop_scope_unavailable', 'Cannot determine Windows user, session and desktop');
+    windowsScope = Object.freeze({ sid: match[1], session: match[2], desktop: match[3] });
+  }
+  return windowsScope;
+}
 function unixDirectory({platform=process.platform,env=process.env,uid=process.geteuid(),temporaryDirectory=os.tmpdir(),managerPid}={}) {
   if (!Number.isSafeInteger(uid) || uid < 0) throw error('desktop_scope_unavailable', 'Effective user identity unavailable');
   let base, scope;
@@ -37,14 +47,8 @@ function defaultDirectory() {
     }
     return selected.directory;
   }
-  if (!desktopScope) {
-    if (process.platform === 'win32') {
-      const query = `Add-Type -TypeDefinition 'using System;using System.Text;using System.Runtime.InteropServices;public static class AzWindowDesktop{[DllImport("user32.dll")]public static extern IntPtr GetThreadDesktop(uint id);[DllImport("kernel32.dll")]public static extern uint GetCurrentThreadId();[DllImport("user32.dll",CharSet=CharSet.Unicode,SetLastError=true)]public static extern bool GetUserObjectInformation(IntPtr h,int n,StringBuilder b,uint l,out uint needed);}';$b=New-Object System.Text.StringBuilder 256;$n=0;$d=[AzWindowDesktop]::GetThreadDesktop([AzWindowDesktop]::GetCurrentThreadId());if(-not [AzWindowDesktop]::GetUserObjectInformation($d,2,$b,512,[ref]$n)){throw 'Desktop identity unavailable'};[string][System.Diagnostics.Process]::GetCurrentProcess().SessionId+'|'+$b.ToString()`;
-      desktopScope = execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', query], { encoding: 'utf8', windowsHide: true }).trim();
-      if (!/^\d+\|[^\r\n|]+$/.test(desktopScope)) throw error('desktop_scope_unavailable', 'Cannot determine Windows session and desktop');
-    } else desktopScope = `${process.getuid()}|${process.env.DISPLAY || process.env.WAYLAND_DISPLAY || 'headless'}`;
-  }
-  const scope = [os.userInfo().username, desktopScope].join('|');
+  const { session, desktop } = windowsIdentity();
+  const scope = [os.userInfo().username, session, desktop].join('|');
   return path.join(process.env.LOCALAPPDATA || os.homedir(), 'Azrael Window Use', 'shared', crypto.createHash('sha256').update(scope).digest('hex').slice(0, 24));
 }
 async function prepareDirectory(directory) {
@@ -195,4 +199,4 @@ function launch(candidate, directory) {
   const child = spawn(candidate.executable, candidate.args, { detached: true, windowsHide: true, stdio: 'ignore', env });
   child.on('error', () => {}); child.unref(); return child;
 }
-module.exports = { PROTOCOL, SCHEMA, defaultDirectory, unixDirectory, prepareDirectory, addressFor, readJson, writeJson, validateCandidate, registerCandidate, listCandidates, selectCandidate, compareVersions, acquireLock, error, send, wire, launch };
+module.exports = { PROTOCOL, SCHEMA, defaultDirectory, windowsIdentity, unixDirectory, prepareDirectory, addressFor, readJson, writeJson, validateCandidate, registerCandidate, listCandidates, selectCandidate, compareVersions, acquireLock, error, send, wire, launch };

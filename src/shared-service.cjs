@@ -31,7 +31,7 @@ function stableOptions(value) {
   return text;
 }
 const { launch } = registry;
-async function createSharedService({ directory = registry.defaultDirectory(), candidate, createSession, shutdown = async () => {}, onClosed = () => {}, showSettings, log = () => {} }) {
+async function createSharedService({ directory = registry.defaultDirectory(), candidate, createSession, shutdown = async () => {}, onClosed = () => {}, showSettings, releaseOwnership = async () => {}, log = () => {} }) {
   directory = await registry.prepareDirectory(directory);
   candidate = await registry.registerCandidate(directory, candidate);
   if (candidate.protocol !== registry.PROTOCOL || candidate.schema !== registry.SCHEMA) throw registry.error('incompatible_service', 'Host protocol/schema is unsupported');
@@ -174,6 +174,7 @@ async function createSharedService({ directory = registry.defaultDirectory(), ca
       await new Promise(resolve => server.close(resolve));
       const current = await registry.readJson(path.join(directory, 'service.json')).catch(() => null);
       if (current?.token === token) await fs.unlink(path.join(directory, 'service.json'));
+      await releaseOwnership();
       if (!upgrading) await onClosed({ upgrading: false });
     })();
     return closing;
