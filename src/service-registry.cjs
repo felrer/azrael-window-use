@@ -159,10 +159,22 @@ async function listCandidates(directory) {
   return results.filter(Boolean).sort((a, b) => compareVersions(b.version, a.version) || a.id.localeCompare(b.id));
 }
 async function selectCandidate(directory, required = { protocol: PROTOCOL, schema: SCHEMA }) {
-  const candidates = await listCandidates(directory);
-  const selected = candidates.find(c => c.protocol === required.protocol && c.schema === required.schema);
-  if (!selected) throw error('incompatible_service', 'No installed service has a compatible protocol and schema');
-  return selected;
+  // Order compatible records by their declared version before hashing. Every
+  // installation hashes large executables, so verifying all registered
+  // records on each launch can exceed MCP client startup timeouts.
+  const names = await fs.readdir(path.join(directory, 'candidates')).catch(e => { if (e.code === 'ENOENT') return []; throw e; });
+  const records = (await Promise.all(names.filter(n => /^[a-zA-Z0-9_.-]+\.json$/.test(n)).map(async name => {
+    try {
+      const record = await readJson(path.join(directory, 'candidates', name));
+      if (record?.protocol !== required.protocol || record?.schema !== required.schema || typeof record.id !== 'string') return null;
+      versionParts(record.version);
+      return record;
+    } catch { return null; }
+  }))).filter(Boolean).sort((a, b) => compareVersions(b.version, a.version) || a.id.localeCompare(b.id));
+  for (const record of records) {
+    try { return await validateCandidate(record); } catch {}
+  }
+  throw error('incompatible_service', 'No installed service has a compatible protocol and schema');
 }
 async function acquireLock(directory, name = 'startup') {
   const file = path.join(directory, `${name}.lock`);
