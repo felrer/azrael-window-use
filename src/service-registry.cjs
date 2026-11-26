@@ -9,11 +9,18 @@ const { spawn } = require('node:child_process');
 const PROTOCOL = 1;
 const SCHEMA = 1;
 function error(code, message) { return Object.assign(new Error(message), { code }); }
+// Windows PowerShell 5.1 must not inherit a PowerShell 7 module path from the
+// MCP client; otherwise built-in module autoloading fails before startup.
+function windowsPowerShellEnv(env = process.env) {
+  const next = { ...env };
+  for (const key of Object.keys(next)) if (key.toLowerCase() === 'psmodulepath') delete next[key];
+  return next;
+}
 let windowsScope;
 function windowsIdentity() {
   if (!windowsScope) {
     const query = `Add-Type -TypeDefinition 'using System;using System.Text;using System.Runtime.InteropServices;public static class AzWindowDesktop{[DllImport("user32.dll")]public static extern IntPtr GetThreadDesktop(uint id);[DllImport("kernel32.dll")]public static extern uint GetCurrentThreadId();[DllImport("user32.dll",CharSet=CharSet.Unicode,SetLastError=true)]public static extern bool GetUserObjectInformation(IntPtr h,int n,StringBuilder b,uint l,out uint needed);}';$b=New-Object System.Text.StringBuilder 256;$n=0;$d=[AzWindowDesktop]::GetThreadDesktop([AzWindowDesktop]::GetCurrentThreadId());if(-not [AzWindowDesktop]::GetUserObjectInformation($d,2,$b,512,[ref]$n)){throw 'Desktop identity unavailable'};[System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value+'|'+[System.Diagnostics.Process]::GetCurrentProcess().SessionId+'|'+$b.ToString()`;
-    const value = execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', query], { encoding: 'utf8', windowsHide: true }).trim();
+    const value = execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', query], { encoding: 'utf8', windowsHide: true, env: windowsPowerShellEnv() }).trim();
     const match = /^(S-1-(?:\d+-)*\d+)\|(\d+)\|([^\r\n|]+)$/.exec(value);
     if (!match) throw error('desktop_scope_unavailable', 'Cannot determine Windows user, session and desktop');
     windowsScope = Object.freeze({ sid: match[1], session: match[2], desktop: match[3] });
@@ -57,8 +64,8 @@ async function prepareDirectory(directory) {
   const info = await fs.lstat(directory);
   if (!info.isDirectory() || info.isSymbolicLink()) throw error('unsafe_directory', 'Shared service directory must be an ordinary directory');
   if (process.platform === 'win32') {
-    const script = `& { param([string]$p) $ErrorActionPreference='Stop';$sid=[System.Security.Principal.WindowsIdentity]::GetCurrent().User;$existing=Get-Acl -LiteralPath $p;$owner=$existing.GetOwner([System.Security.Principal.SecurityIdentifier]);if($owner.Value -ne $sid.Value){throw 'Shared directory belongs to another user'};$acl=New-Object System.Security.AccessControl.DirectorySecurity;$acl.SetAccessRuleProtection($true,$false);foreach($s in @($sid.Value,'S-1-5-18')){$r=New-Object System.Security.AccessControl.FileSystemAccessRule((New-Object System.Security.Principal.SecurityIdentifier($s)),'FullControl','ContainerInherit,ObjectInherit','None','Allow');$acl.AddAccessRule($r)};[System.IO.Directory]::SetAccessControl($p,$acl) } '${directory.replace(/'/g, "''")}'`;
-    execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], { windowsHide: true, stdio: 'pipe' });
+    const script = `& { param([string]$p) $ErrorActionPreference='Stop';$sid=[System.Security.Principal.WindowsIdentity]::GetCurrent().User;$existing=[System.IO.Directory]::GetAccessControl($p);$owner=$existing.GetOwner([System.Security.Principal.SecurityIdentifier]);if($owner.Value -ne $sid.Value){throw 'Shared directory belongs to another user'};$acl=New-Object System.Security.AccessControl.DirectorySecurity;$acl.SetAccessRuleProtection($true,$false);foreach($s in @($sid.Value,'S-1-5-18')){$r=New-Object System.Security.AccessControl.FileSystemAccessRule((New-Object System.Security.Principal.SecurityIdentifier($s)),'FullControl','ContainerInherit,ObjectInherit','None','Allow');$acl.AddAccessRule($r)};[System.IO.Directory]::SetAccessControl($p,$acl) } '${directory.replace(/'/g, "''")}'`;
+    execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], { windowsHide: true, stdio: 'pipe', env: windowsPowerShellEnv() });
   } else {
     if (info.uid !== process.geteuid()) throw error('unsafe_directory', 'Shared service directory belongs to another user');
     await fs.chmod(directory, 0o700);
