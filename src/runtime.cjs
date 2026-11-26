@@ -9,7 +9,7 @@ const { verifyRuntime } = require('../vendor/azrael/window-control-runtime.cjs')
 const { createSwitchedInputProvider } = require('../vendor/azrael/window-switched-input.cjs');
 const { fail } = require('./permissions.cjs');
 const { CURVE_GUIDE, BATCH_GUIDE } = require('../vendor/azrael/window-input-guidance.cjs');
-const { normalizeExecutable } = require('./platform-paths.cjs');
+const { normalizeExecutable, executableKey } = require('./platform-paths.cjs');
 const same = (a, b) => !!a && !!b && ['hwnd','pid','processCreated','executable'].every(key => a[key] === b[key]);
 function createRuntime({ runtimeDirectory, directory, permissions, log, backend: injectedBackend, switchedInput: injectedInput, authorize: externalAuthorize, workspacePath, workspaceName, codexHome, sessionId, emit, visualizer }) {
   const declaration = injectedBackend || process.platform!=='win32' ? null : verifyRuntime(runtimeDirectory);
@@ -34,8 +34,8 @@ function createRuntime({ runtimeDirectory, directory, permissions, log, backend:
     return {blockedApps:list('blockedApps'),observationAllowedApps:list('observationAllowedApps')};
   }
   const policy=()=>scope.getStore()?.policy||{blockedApps:[],observationAllowedApps:[]};
-  const locallyBlocked=window=>!!window?.executable&&policy().blockedApps.includes(normalizeExecutable(window.executable));
-  const observationAllowed=window=>!permissions.blocked(window)&&(!locallyBlocked(window)||policy().observationAllowedApps.includes(normalizeExecutable(window.executable)));
+  const locallyBlocked=window=>{if(!window?.executable)return false;const exe=executableKey(window.executable);return exe===null||policy().blockedApps.includes(exe);};
+  const observationAllowed=window=>!permissions.blocked(window)&&(!locallyBlocked(window)||policy().observationAllowedApps.includes(executableKey(window.executable)));
   function protectedTarget(window,permission='control') { if (permissions.blocked(window)||locallyBlocked(window)&&(permission!=='observation'||!observationAllowed(window))) throw fail('security_app_blocked', '보호 앱은 관찰하거나 제어할 수 없습니다.'); }
   async function authorizeTarget(window, permission, requestApproval) {
     active(); if(window&&permissions.blocked(window))protectedTarget(window);
@@ -46,7 +46,7 @@ function createRuntime({ runtimeDirectory, directory, permissions, log, backend:
       active();
       const authorized=allowed===true || allowed?.authorized===true;
       if(permission==='desktop')externalDesktopGranted=authorized;
-      if(authorized&&window&&permission==='observation'&&locallyBlocked(window))policy().observationAllowedApps.push(normalizeExecutable(window.executable));
+      if(authorized&&window&&permission==='observation'&&locallyBlocked(window)&&executableKey(window.executable))policy().observationAllowedApps.push(executableKey(window.executable));
       if(window&&authorized)protectedTarget(window,permission);
       return authorized;
     }

@@ -107,3 +107,43 @@ test('runtime desktop curve preserves fresh observation bounds, target resolutio
   observation=await runtime.call('capture_desktop',{});
   await assert.rejects(runtime.call('desktop_input',{observationId:observation.observationId,input}),{code:'cancelled'});
 });
+
+// A running image the OS moved into the Recycle Bin reports a path without .exe that the
+// settings format rejects. Such a window must stay listed as protected instead of failing the list.
+test('runtime lists windows whose executable path cannot be normalized as protected', async t => {
+  const root = path.resolve(__dirname, '../artifacts/verification/unit');
+  fs.mkdirSync(root, { recursive: true });
+  const directory = fs.mkdtempSync(path.join(root, 'runtime-'));
+  const unverifiable = process.platform === 'win32' ? 'C:\$Recycle.Bin\S-1-5-21-1-1001\.00120000005b6601f54375e2972ccfb9' : 'relative/orphaned-console';
+  const editor = fixtureExecutable("Apps/Editor.exe");
+  const permissions = new PermissionService({ directory, selfExecutables: [fixtureExecutable("WindowUse/WindowUse.exe")] });
+  const requests = [];
+  const window = (executable, hwnd, title) => ({ executable, hwnd, title, pid: 100 + Number(hwnd), processCreated: 'abc', minimized: false, widthPx: 440, heightPx: 640, dpi: 96 });
+  const backend = {
+    async request(method, args) {
+      requests.push({ method, args });
+      if (method === 'listWindows') return [window(unverifiable, '1', 'Orphaned console'), window(editor, '2', 'Public document')];
+      throw new Error(`Unexpected native operation: ${method}`);
+    },
+    async dispose() {}
+  };
+  const runtime = createRuntime({ directory, permissions, backend });
+  t.after(async () => {
+    try { await runtime.dispose(); } finally {
+      permissions.dispose();
+      fs.rmSync(directory, { recursive: true });
+      assert.equal(fs.existsSync(directory), false);
+    }
+  });
+  assert.equal(permissions.blocked({ executable: unverifiable }), true);
+  assert.equal(permissions.allowed({ executable: unverifiable }, 'observation'), false);
+  await assert.rejects(permissions.request({ executable: unverifiable }), { code: 'security_app_blocked', actionExecuted: false });
+  permissions.save({ mode: 'full' });
+  const list = await runtime.call('list_windows', {});
+  assert.deepEqual(list.candidates.map(item => item.title), ['', 'Public document']);
+  const before = requests.length;
+  await assert.rejects(runtime.call('capture', { windowId: list.candidates[0].windowId }), { code: 'security_app_blocked', actionExecuted: false });
+  assert.equal(requests.length, before, 'unverifiable app must be rejected before native capture');
+  const policyList = await runtime.call('list_windows', {}, undefined, { authorizationPolicy: { blockedApps: [], observationAllowedApps: [] } });
+  assert.deepEqual(policyList.candidates.map(item => item.title), ['', 'Public document']);
+});
