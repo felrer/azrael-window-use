@@ -3,7 +3,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const { EventEmitter } = require('node:events');
-const { normalizeExecutable, executableName } = require('./platform-paths.cjs');
+const { normalizeExecutable, executableKey, executableName } = require('./platform-paths.cjs');
 const fail = (code, message) => Object.assign(new Error(message), { code, actionExecuted: false });
 const MODES = ['ask', 'observe', 'full'];
 function executableList(list) {
@@ -80,7 +80,8 @@ class PermissionService extends EventEmitter {
     this.invalidate('policy_changed'); return this.snapshot();
   }
   protectedExecutables() { return [...new Set([...this.selfApps, ...this.state.protectedApps])].sort(); }
-  blocked(identity) { this.synchronize(); return !!identity?.executable && this.protectedExecutables().includes(normalizeExecutable(identity.executable)); }
+  // An executable path that cannot be normalized cannot be checked against the protected list, so it is treated as protected.
+  blocked(identity) { this.synchronize(); if (!identity?.executable) return false; const exe = executableKey(identity.executable); return exe === null || this.protectedExecutables().includes(exe); }
   assertActive() {
     this.synchronize();
     if (!this.state.enabled) throw fail('permission_denied', 'Window Use가 꺼져 있습니다.');
