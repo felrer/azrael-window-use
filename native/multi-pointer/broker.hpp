@@ -254,7 +254,7 @@ class Broker {
         reservationOwned=true; reservationDeadline=GetTickCount64()+budget;
         keyboardResult=ui.beginKeyboardReservation(budget);
     }
-    bool endKeyboard() {
+    bool endKeyboard(unsigned holdMs=0) {
         if (!reservationOwned) return true;
         reservationOwned=false;
         const bool released=releaseHeld();
@@ -264,7 +264,7 @@ class Broker {
         // restoration. Keep the UI hook pumping and physical keys buffered.
         // This bounded settling interval is not proof of application effects.
         if (delivered || activationDelivered) std::this_thread::sleep_for(std::chrono::milliseconds(50));
-        try { keyboardResult=ui.endKeyboardReservation(); }
+        try { keyboardResult=ui.endKeyboardReservation(holdMs); }
         catch (...) { keyboardResult=ui.keyboardReservationState(); return false; }
         return released;
     }
@@ -1068,7 +1068,11 @@ class Broker {
             }
             if (actuation(method)) { executingInput=true; awaitNativeHumanGesture(); }
             auto result=dispatch(method,params,shutdown);
-            require(endKeyboard(),"keyboard_restore","Keyboard reservation cleanup or original-window replay is unresolved");
+            // Keep the target in front between operations: default 5s, keepFocus
+            // true 30s, false restores immediately. A following operation resumes.
+            const auto keep=params.find("keepFocus");
+            const unsigned holdMs=keep!=params.end() && keep->is_boolean() ? (keep->get<bool>() ? 30000u : 0u) : 5000u;
+            require(endKeyboard(holdMs),"keyboard_restore","Keyboard reservation cleanup or original-window replay is unresolved");
             if (!keyboardResult.is_null()) result["keyboardReservation"]=keyboardResult;
             executingInput=false;
             if (operation) result["recovery"]["completed"]=true;

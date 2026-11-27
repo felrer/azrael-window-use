@@ -36,13 +36,14 @@ function switchedInputSchema() {
 }
 function validateInput(input) {
   if (!input || typeof input !== 'object' || Array.isArray(input)) throw windowError('invalid_request', 'Expected switched input');
-  const { action, ...args } = input, def = definitions().find(d => d.name === action);
+  const { action, keepFocus, ...args } = input, def = definitions().find(d => d.name === action);
   try {
     if (!def) throw Error('Unsupported switched input action');
+    if (keepFocus !== undefined && typeof keepFocus !== 'boolean') throw Error('keepFocus must be a boolean');
     native.validateArguments(def, args);
     if (Object.hasOwn(args, 'x') !== Object.hasOwn(args, 'y')) throw Error('Supply both screen coordinates');
   } catch (error) { throw windowError('invalid_request', error.message); }
-  return { action, ...args };
+  return { action, ...args, ...(typeof keepFocus === 'boolean' ? { keepFocus } : {}) };
 }
 function desktopInputSchema() {
   const coordinates = native.toolDefinitions().find(def => def.name === 'move').inputSchema.properties;
