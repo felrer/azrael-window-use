@@ -383,7 +383,9 @@ public:
         // Pointer visibility follows the cooperative mode, not an individual
         // model gesture. Never hide before its replacement overlay is visible.
         const bool hide=ready && userVisible;
+        const LONG previousPhase=inputSafety.setPhase(1);
         const bool ok=hide ? systemCursor.hide() : systemCursor.show();
+        inputSafety.setPhase(previousPhase);
         if (!ok && signals.collaborationRequested.load()) routing.fail(MouseRouting::Fault::restoration);
         return ok;
     }
@@ -395,10 +397,14 @@ public:
         });
     }
     bool hotkey = false;
-    Ui(Signals& s, std::vector<Target>& t) : signals(s), targets(t), keyboardReservation(s.keyboardReserved,s.tag) {}
+    Ui(Signals& s, std::vector<Target>& t) : signals(s), targets(t), keyboardReservation(s.keyboardReserved,s.tag) {
+        systemCursor.waitTick=[this] { inputSafety.tick(); };
+        keyboardReservation.waitTick=[this] { inputSafety.tick(); };
+    }
     json beginKeyboardReservation(unsigned maxMs=1000) {
         json result; invoke([&] {
             inputSafety.setGate(1,true);
+            inputSafety.setPhase(2);
             try { keyboardReservation.begin(maxMs); }
             catch (...) { if (!keyboardReservation.active()) inputSafety.setGate(1,false); notifyKeyboardAbort(); throw; }
             refreshUserOverlay(); result=keyboardReservation.status();
@@ -406,6 +412,7 @@ public:
     }
     json endKeyboardReservation() {
         json result; invoke([&] {
+            inputSafety.setPhase(3);
             try { keyboardReservation.end(); }
             catch (const Failure& e) { if (!keyboardReservation.active()) inputSafety.setGate(1,false); refreshUserOverlay(); throw Failure(e.code,e.what(),keyboardReservation.status()); }
             inputSafety.setGate(1,false);
@@ -441,7 +448,11 @@ public:
     }
     void invoke(const std::function<void()>& action) {
         std::exception_ptr error;
-        std::function<void()> wrapped = [&] { try { action(); } catch (...) { error = std::current_exception(); } };
+        std::function<void()> wrapped = [&] {
+            const LONG previousPhase=inputSafety.setPhase(4);
+            try { action(); } catch (...) { error = std::current_exception(); }
+            inputSafety.setPhase(previousPhase);
+        };
         SendMessageW(controller, invokeMessage, 0, reinterpret_cast<LPARAM>(&wrapped));
         if (error) std::rethrow_exception(error);
     }
