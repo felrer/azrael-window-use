@@ -31,3 +31,5 @@ The read adjustment preserves bounded field retrieval and prevents a future host
 - Original keyboard focus restoration is best effort. Chrome and Electron can move focus to another child after activation, so an unobserved exact restore failed delivered operations with `keyboard_restore` and left the reservation active, crashing the next call. The operation now completes and buffered user keys are dropped (`droppedEvents`). Keyboard input after a click no longer rejects browser content windows; the clicked HWND must still hold focus.
 
 - The input-safety guard logs `input_safety_trip` with the abort reason and the published UI-thread phase before terminating the broker. Bounded UI-thread waits (cursor guard acknowledgement up to 1000/750ms, focus restoration polling) now keep the heartbeat alive, so they cannot add up to a 1500ms stall.
+
+- A Switched input session whose broker exit is verified is cleaned up even after an abnormal exit, and reported as `restorationUnverified`. Retaining it blocked every later service replacement until the service was killed. Only unverified termination, where the broker may still own input, keeps the session.

@@ -144,12 +144,15 @@ function createSwitchedInputProvider(declaration, { stateDirectory, createNative
       if (stopped?.brokerDiagnostic && (stopped.terminationVerified !== true || stopped.exitCode !== 0 || stopped.signal)) {
         try { onDiagnostic(stopped.brokerDiagnostic); } catch { /* Logging cannot change cleanup authority. */ }
       }
-      if (stopped?.started !== false && (stopped?.terminationVerified !== true ||
-          (stopped.exitCode !== 0 || stopped.signal) && stopped.cleanupVerified !== true)) {
-        const message = stopped?.terminationVerified === true ? 'Switched input exited abnormally; input restoration is unverified' : 'Switched input process termination is unverified';
-        throw windowError('connection_error', message + '; session retained: ' + s.directory, {
+      // Only a broker that may still be running keeps the session. After a
+      // verified exit no process owns input: the input-safety guard releases
+      // model-held keys/buttons and the cursor guard restores visibility, so an
+      // abnormal exit is reported but no longer blocks cleanup or replacement.
+      if (stopped?.started !== false && stopped?.terminationVerified !== true) {
+        throw windowError('connection_error', 'Switched input process termination is unverified; session retained: ' + s.directory, {
           mutationOutcome: 'unknown', exitCode: stopped?.exitCode ?? null, signal: stopped?.signal ?? null, brokerDiagnostic: stopped?.brokerDiagnostic });
       }
+      const restorationUnverified = stopped?.started !== false && (stopped.exitCode !== 0 || !!stopped.signal) && stopped.cleanupVerified !== true;
       unchanged(s.directory, s.directoryIdentity, true);
       if (!s.targetsDeleted && s.targetsIdentity) {
         unchanged(s.targetsFile, s.targetsIdentity, false);
@@ -160,7 +163,7 @@ function createSwitchedInputProvider(declaration, { stateDirectory, createNative
       fs.rmdirSync(s.directory);
       if (fs.existsSync(s.directory)) throw Error('Switched input session cleanup is unverified');
       if (sessions.get(thread) === s) sessions.delete(thread);
-      return { detached: true, ...(stopped?.exitCode !== undefined ? { exitCode: stopped.exitCode, signal: stopped.signal, brokerDiagnostic: stopped.brokerDiagnostic } : {}) };
+      return { detached: true, ...(restorationUnverified ? { restorationUnverified: true, mutationOutcome: 'unknown' } : {}), ...(stopped?.exitCode !== undefined ? { exitCode: stopped.exitCode, signal: stopped.signal, brokerDiagnostic: stopped.brokerDiagnostic } : {}) };
     })();
     try { return await s.releasing; } finally { s.releasing = null; }
   }
