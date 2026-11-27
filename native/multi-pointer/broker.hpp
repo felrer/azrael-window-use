@@ -254,16 +254,45 @@ class Broker {
         reservationOwned=true; reservationDeadline=GetTickCount64()+budget;
         keyboardResult=ui.beginKeyboardReservation(budget);
     }
+    json inputDrain;
+    // Hook receipts acknowledge insertion, not application dispatch. Before
+    // focus leaves the target, wait (bounded) until the system has posted our
+    // input to the target thread, its input queue is empty, it has completed a
+    // message round trip, and a Chromium-family window had time to forward
+    // keys to its renderer. Physical keys stay buffered while this runs.
+    bool drainTargetInput() {
+        const auto started=GetTickCount64(), deadline=started+500;
+        auto remaining=[&]{ const auto now=GetTickCount64(); return now<deadline ? deadline-now : 0ull; };
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        const HWND root=GetAncestor(GetForegroundWindow(),GA_ROOT);
+        bool queueEmpty=true, roundTrip=true; bool chromium=false;
+        if (root) {
+            const DWORD self=GetCurrentThreadId(), thread=GetWindowThreadProcessId(root,nullptr);
+            if (thread && thread!=self && AttachThreadInput(self,thread,TRUE)) {
+                // Attached threads share one input queue.
+                while ((queueEmpty=HIWORD(GetQueueStatus(QS_KEY|QS_MOUSEBUTTON))==0)==false && remaining()) Sleep(5);
+                AttachThreadInput(self,thread,FALSE);
+            }
+            for (int pass=0; pass<2 && roundTrip; ++pass) {
+                DWORD_PTR ignored=0;
+                roundTrip=remaining() && SendMessageTimeoutW(root,WM_NULL,0,0,SMTO_ABORTIFHUNG,static_cast<UINT>(remaining()),&ignored)!=0;
+            }
+            wchar_t name[64]{}; GetClassNameW(root,name,64);
+            chromium=std::wstring_view(name).rfind(L"Chrome_WidgetWin",0)==0;
+            if (chromium) std::this_thread::sleep_for(std::chrono::milliseconds(std::min<uint64_t>(150,remaining())));
+        }
+        const bool drained=queueEmpty && roundTrip;
+        inputDrain={{"drained",drained},{"queueEmpty",queueEmpty},{"roundTrip",roundTrip},{"chromium",chromium},{"elapsedMs",GetTickCount64()-started}};
+        return drained;
+    }
     bool endKeyboard(unsigned holdMs=0) {
         if (!reservationOwned) return true;
         reservationOwned=false;
         const bool released=releaseHeld();
-        // Hook/RAW receipts acknowledge insertion, not application dispatch.
-        // Give the last click/key packet time to leave the target input queue
-        // before restoring focus, otherwise its delayed focus change can undo
-        // restoration. Keep the UI hook pumping and physical keys buffered.
-        // This bounded settling interval is not proof of application effects.
-        if (delivered || activationDelivered) std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        inputDrain=nullptr;
+        // An unconfirmed drain keeps focus on the target for 2s instead of
+        // risking keys landing in the restored window.
+        if ((delivered || activationDelivered) && !drainTargetInput()) holdMs=std::max(holdMs,2000u);
         try { keyboardResult=ui.endKeyboardReservation(holdMs); }
         catch (...) { keyboardResult=ui.keyboardReservationState(); return false; }
         return released;
@@ -1074,6 +1103,7 @@ class Broker {
             const unsigned holdMs=keep!=params.end() && keep->is_boolean() ? (keep->get<bool>() ? 30000u : 0u) : 0u;
             require(endKeyboard(holdMs),"keyboard_restore","Keyboard reservation cleanup or original-window replay is unresolved");
             if (!keyboardResult.is_null()) result["keyboardReservation"]=keyboardResult;
+            if (!inputDrain.is_null()) result["inputDrain"]=inputDrain;
             executingInput=false;
             if (operation) result["recovery"]["completed"]=true;
             if (!observationTurn) {
