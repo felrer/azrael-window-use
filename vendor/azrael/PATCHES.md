@@ -21,3 +21,5 @@ The read adjustment preserves bounded field retrieval and prevents a future host
 - Optional capture includeUIA (default false) reuses bounded UIA summary retrieval and retains pixel geometry and semantic references under one fresh observation; no change to input consumption, protected targets or geometry guards.
 
 - Add an independent suppression guard with a non-extendable ten-second ceiling, shared physical-Esc consumption, exact-helper termination fallback and conservative model-input release; preserve shorter operation budgets and no replay of uncertain user buffers.
+
+- Error pauses no longer require explicit user resume. A native or identity failure still pauses the selected window, discards its observation and generation and never replays input; the next fresh capture or inspect revalidates the window and clears the pause. User Stop and minimized-window handling are unchanged.
