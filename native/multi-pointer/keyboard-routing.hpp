@@ -27,7 +27,7 @@ class KeyboardReservation {
     bool rootDestroyed=false, focusDestroyed=false, finishing=false;
     bool restored=false, abortRequested=false, abortNotified=false, deliveryUncertain=false;
     uint64_t deadline=0;
-    size_t replayed=0;
+    size_t replayed=0, dropped=0;
     const char* failure="";
 
     static bool keyboardKey(unsigned vk) noexcept {
@@ -62,14 +62,19 @@ class KeyboardReservation {
         require(hasDestinationFocus(),
             "keyboard_restore","Original keyboard focus is not restored; buffered input remains pending");
     }
+    // Best effort: browsers and Electron apps may move focus to another child
+    // after activation, so exact restoration is not always observable. When it
+    // fails the model operation still completes; keys buffered from the user
+    // are then dropped instead of being delivered to an unverified window.
     void restoreFocus() {
-        validateOrigin();
+        restored=false;
+        try { validateOrigin(); } catch (...) { return; }
         if (hasDestinationFocus()) { restored=true; return; }
         // Forced activation attaches to and always detaches from the current
         // foreground and original input queues while restoring exact focus.
         forceForegroundWindow(origin.hwnd,focus);
         for (int attempt=0; attempt<100 && !hasDestinationFocus(); ++attempt) Sleep(2);
-        requireDestination(); restored=true;
+        restored=hasDestinationFocus();
     }
     void send(const KeyboardBuffer::Event& event,bool destination) {
         if (destination) requireDestination();
@@ -112,7 +117,7 @@ public:
         abortNotified=true; return true;
     }
     json status() const {
-        return {{"active",active()},{"bufferedEvents",buffer.count},{"replayedEvents",replayed},
+        return {{"active",active()},{"bufferedEvents",buffer.count},{"replayedEvents",replayed},{"droppedEvents",dropped},
             {"restored",restored},{"pending",active() || deliveryUncertain || buffer.overflow || buffer.delivered<buffer.count},
             {"failure",*failure?json(failure):json(nullptr)},{"abortRequested",abortRequested}};
     }
@@ -135,7 +140,7 @@ public:
         focus=info.hwndFocus; focusThread=GetWindowThreadProcessId(focus,nullptr);
         validateOrigin(); requireDestination();
         buffer.reset(); initial.fill(false); neutralized.fill(false); modelHeld.fill(false);
-        restored=false; abortRequested=abortNotified=false; failure=""; replayed=0;
+        restored=false; abortRequested=abortNotified=false; failure=""; replayed=0; dropped=0;
         // Sample before injecting releases: GetAsyncKeyState is shared logical
         // state, so querying after neutralization would lose initially held keys.
         for (unsigned vk=1;vk<256;++vk) if (keyboardKey(vk)) initial[vk]=(GetAsyncKeyState(vk)&0x8000)!=0;
@@ -157,6 +162,12 @@ public:
             // owned keys. Releasing an already-up model key is harmless.
             for (unsigned vk=1;vk<256;++vk) if (modelHeld[vk]) { send(key(vk,true),false); modelHeld[vk]=false; }
             restoreFocus();
+            if (!restored) {
+                neutralized.fill(false);
+                dropped=buffer.count-buffer.delivered;
+                SecureZeroMemory(buffer.events.data(),sizeof(KeyboardBuffer::Event)*buffer.count);
+                buffer.delivered=buffer.count;
+            }
             for (unsigned vk=1;vk<256;++vk) if (neutralized[vk]) { send(key(vk,false),true); neutralized[vk]=false; }
             while (buffer.delivered<buffer.count) {
                 send(buffer.events[buffer.delivered],true);
