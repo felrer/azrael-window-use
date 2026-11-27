@@ -114,7 +114,9 @@ function createWindowOwner({ backend, authorize, approve, requestPermission, con
   const macroPath = path.join(codexHome, 'azrael', 'computer-use', 'window-macros.json');
   const serial = fn => { const result = queue.then(() => { if (disposed) fail('Owner disposed'); return fn(); }); queue = result.catch(() => {}); return result; };
   const get = id => { str(id); const b = bindings.get(id); if (!b) fail('No selected window'); return b; };
-  const canRestore = b => !b.userStopped && (b.state !== 'paused' || b.pauseReason === 'minimized');
+  // Only a user Stop needs explicit resume. Error pauses already discard the
+  // observation and generation, so the next fresh capture/inspect recovers them.
+  const canRestore = b => !b.userStopped && b.pauseReason !== 'user_stopped';
   const restoreAllowed = b => canRestore(b) && (b.window.minimized || (b.state === 'paused' && b.pauseReason === 'minimized'));
   const mayExposeTitle = (identity,thread) => { try { return !observationAllowed || observationAllowed(identity,thread) === true; } catch { return false; } };
   const view = b => ({ occupancy: occupancyOf(b.identity, b.thread), targetId: b.targetId, windowId: b.targetId, state: b.state, ...(b.state === 'paused' ? { pauseReason: b.pauseReason || 'error' } : {}), ...(b.state === 'ready' && !b.observation ? { observationRequired: true } : {}), restoreAllowed: restoreAllowed(b), window: {...safeWindow(b.window),...(!mayExposeTitle(b.identity,b.thread)?{title:''}:{})}, supportedActions: [...ACTIONS] });
@@ -443,7 +445,7 @@ function createWindowOwner({ backend, authorize, approve, requestPermission, con
           occupancy.publish();
           return { ...view(b), restored, observationRequired: true };
         }
-        if (b.state === 'paused') { if(b.userStopped)fail('User stop requires explicit resume'); if (b.pauseReason === 'minimized') throw minimizedError(b); fail('Selected window paused; user resume required'); }
+        if (b.state === 'paused') { if(b.userStopped || b.pauseReason === 'user_stopped')fail('User stop requires explicit resume'); if (b.pauseReason === 'minimized') throw minimizedError(b); }
         b.running = true; occupancy.publish();
         try {
         if(b.operationPermission === 'control') {
