@@ -73,8 +73,12 @@ public:
     SystemCursor()=default;
     SystemCursor(const SystemCursor&)=delete;
     SystemCursor& operator=(const SystemCursor&)=delete;
+    // Hiding is visual only. When another broker's guard holds the desktop
+    // lease (or this guard never became ready) nothing was hidden, so input
+    // continues with the system cursor visible instead of failing.
+    bool skipped = false;
     bool hide() {
-        if (!start()) return false;
+        if (!start()) { skipped = !(shared && read(shared->hidden)); return skipped; }
         // The acknowledged mode is stable until we request a transition.
         // Health remains checked without waiting; this is not a measurement of
         // the compositor or protection against another app changing visibility.
@@ -83,6 +87,7 @@ public:
         return exchange(1);
     }
     bool show() {
+        if (skipped) return true;
         if (!shared || !child.value) return !localError;
         if (WaitForSingleObject(child.value,0)==WAIT_OBJECT_0) return !read(shared->hidden) && !read(shared->error);
         if (!read(shared->hidden) && !localError && !read(shared->error)) return true;
@@ -98,7 +103,7 @@ public:
             {"hidden",shared && read(shared->hidden)!=0},{"restorePending",shared && read(shared->hidden)!=0 && error!=0},
             {"lastError",error ? "win32_"+std::to_string(error) : ""},
             {"guardReady",child.value && WaitForSingleObject(child.value,0)==WAIT_TIMEOUT && !error},
-            {"recovered",shared && read(shared->recovered)!=0}};
+            {"recovered",shared && read(shared->recovered)!=0},{"skipped",skipped}};
     }
     bool stop() {
         bool ok=true;
@@ -174,7 +179,7 @@ public:
             for (unsigned repeat=0;repeat<100;++repeat) if (!normal.hide()) return 18;
             if (normal.visibilityCommands!=commands) return 19;
             SystemCursor competing;
-            if (competing.hide() || !competing.shared || read(competing.shared->error)!=ERROR_BUSY) return 11;
+            if (!competing.hide() || !competing.skipped || !competing.show() || !competing.shared || read(competing.shared->error)!=ERROR_BUSY) return 11;
             if (!normal.show() || !normal.hide() || !normal.stop()) return 12;
         }
         {

@@ -405,9 +405,11 @@ heartbeat detects a stalled input worker. No cursor theme, registry settings or
 target process are modified. Legacy collaboration-OFF input is unchanged.
 
 `collaboration.systemCursor` reports `supported`, `hidden`, `restorePending`,
-`guardReady` and `lastError`. Hide failure stops cooperative input rather than
-silently falling back to another cursor-hiding mechanism. The guard holds an
-exclusive session/desktop lease until broker destruction after its first use.
+`guardReady`, `lastError` and `skipped`. Hiding is visual only: when another
+broker's guard holds the exclusive session/desktop lease, or this guard does not
+become ready, nothing is hidden, `skipped` is true and cooperative input
+continues with the system cursor visible. No other cursor-hiding mechanism is
+substituted. The guard holds its lease until broker destruction after first use.
 Whole-process-tree termination or a hung visibility API can prevent recovery;
 the independent guard must remain runnable. Visibility does not establish input
 isolation or fix coordinate jumps. Native API/lifecycle checks and real desktop
