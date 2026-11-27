@@ -23,3 +23,5 @@ The read adjustment preserves bounded field retrieval and prevents a future host
 - Add an independent suppression guard with a non-extendable ten-second ceiling, shared physical-Esc consumption, exact-helper termination fallback and conservative model-input release; preserve shorter operation budgets and no replay of uncertain user buffers.
 
 - Error pauses no longer require explicit user resume. A native or identity failure still pauses the selected window, discards its observation and generation and never replays input; the next fresh capture or inspect revalidates the window and clears the pause. User Stop and minimized-window handling are unchanged.
+
+- Native Switched input force-activates the target before input: it attaches to the foreground and target input queues, raises the exact root through the top of the Z-order, activates it and always detaches. Plain `SetForegroundWindow` from the background broker was refused, and custom-drawn title bars (Chrome, Settings, VS Code) left no caption to click. The exposed-caption click remains the last fallback; foreground, hit and identity checks before input are unchanged.
