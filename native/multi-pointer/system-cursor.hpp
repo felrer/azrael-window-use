@@ -1,6 +1,7 @@
 #pragma once
 #include "platform.hpp"
 #include <magnification.h>
+#include <functional>
 
 namespace mp {
 // Only the independent guard calls Magnification: a broker/UI stall cannot
@@ -14,6 +15,18 @@ class SystemCursor {
     Shared* shared = nullptr;
     DWORD localError = 0;
     bool attempted = false;
+    // Bounded acknowledgement waits keep the input-safety heartbeat alive.
+    DWORD waitAck(DWORD timeoutMs) {
+        HANDLE waits[]{child.value,ack.value};
+        const auto until=GetTickCount64()+timeoutMs;
+        for (;;) {
+            if (waitTick) waitTick();
+            const auto now=GetTickCount64();
+            if (now>=until) return WAIT_TIMEOUT;
+            const DWORD waited=WaitForMultipleObjects(2,waits,FALSE,static_cast<DWORD>(std::min<uint64_t>(100,until-now)));
+            if (waited!=WAIT_TIMEOUT) return waited;
+        }
+    }
     uint64_t visibilityCommands = 0;
     static LONG read(volatile LONG& value) { return InterlockedCompareExchange(&value,0,0); }
     static DWORD failure() { const DWORD error=GetLastError(); return error ? error : ERROR_GEN_FAILURE; }
@@ -24,8 +37,7 @@ class SystemCursor {
         ResetEvent(ack.value); InterlockedExchange(&shared->command,command);
         InterlockedExchange64(&shared->heartbeat,static_cast<LONG64>(GetTickCount64()));
         if (!SetEvent(request.value)) { localError=failure(); return false; }
-        HANDLE waits[]{child.value,ack.value};
-        if (WaitForMultipleObjects(2,waits,FALSE,750)!=WAIT_OBJECT_0+1) { localError=ERROR_TIMEOUT; return false; }
+        if (waitAck(750)!=WAIT_OBJECT_0+1) { localError=ERROR_TIMEOUT; return false; }
         if (read(shared->error)) { localError=static_cast<DWORD>(read(shared->error)); return false; }
         return read(shared->hidden)==(command==1 ? 1 : 0);
     }
@@ -64,12 +76,12 @@ class SystemCursor {
         for (HANDLE handle:handles) SetHandleInformation(handle,HANDLE_FLAG_INHERIT,0);
         if (!launched) return false;
         CloseHandle(process.hThread); child=Handle(process.hProcess);
-        HANDLE waits[]{child.value,ack.value};
-        if (WaitForMultipleObjects(2,waits,FALSE,1000)!=WAIT_OBJECT_0+1) { localError=ERROR_TIMEOUT; return false; }
+        if (waitAck(1000)!=WAIT_OBJECT_0+1) { localError=ERROR_TIMEOUT; return false; }
         localError=static_cast<DWORD>(read(shared->error));
         return !localError && read(shared->supported);
     }
 public:
+    std::function<void()> waitTick;
     SystemCursor()=default;
     SystemCursor(const SystemCursor&)=delete;
     SystemCursor& operator=(const SystemCursor&)=delete;

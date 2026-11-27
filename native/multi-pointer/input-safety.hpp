@@ -12,7 +12,15 @@ public:
         alignas(8) volatile LONG64 started=0, heartbeat=0, abortAt=0;
         ULONG_PTR tag=0;
         volatile LONG keys[256]{}, unicode[2048]{}, buttons=0;
+        // UI-thread phase published for termination diagnostics only.
+        volatile LONG phase=0;
     };
+    static const char* phaseName(LONG phase) noexcept {
+        switch (phase) {
+        case 1: return "cursor_guard"; case 2: return "keyboard_begin"; case 3: return "keyboard_restore";
+        case 4: return "ui_task"; default: return "idle";
+        }
+    }
     // UI-thread state; a lease covers the union of keyboard and mouse gates.
     static void gate(Shared& s,LONG bit,bool enabled,uint64_t now) noexcept {
         const LONG before=read(s.mask);
@@ -162,6 +170,7 @@ public:
         return shared && escape(*shared,e,GetTickCount64());
     }
     void tick() noexcept { if (shared) InterlockedExchange64(&shared->heartbeat,static_cast<LONG64>(GetTickCount64())); }
+    LONG setPhase(LONG phase) noexcept { return shared ? InterlockedExchange(&shared->phase,phase) : 0; }
     // Publish downs before insertion, clear ups only after confirmed insertion.
     // An unsent conservative down can cause an extra release, never a replay.
     void record(const INPUT& e,bool before) noexcept {
@@ -227,7 +236,11 @@ public:
             const bool forced=read(s->mask) && ((read(s->abort) && abortAt && now-abortAt>=cleanupMs) || now-started>=hardLimitMs);
             if (forced && alive) {
                 // No focus changes or buffer replay until the injector is dead.
-                if (!terminationRequested) terminationRequested=TerminateProcess(parent.value,74)!=FALSE;
+                if (!terminationRequested) {
+                    // reason: 1 physical Esc, 2 hard limit, 3 UI heartbeat stall.
+                    diagnostic("WARN","input_safety_trip","reason_"+std::to_string(read(s->abort))+"_phase_"+phaseName(read(s->phase)));
+                    terminationRequested=TerminateProcess(parent.value,74)!=FALSE;
+                }
                 if (WaitForSingleObject(parent.value,100)==WAIT_OBJECT_0) recovered=true;
                 else if (!terminationFailureLogged) {
                     diagnostic("ERROR","input_safety_termination_pending"); terminationFailureLogged=true;

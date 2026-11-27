@@ -1,5 +1,6 @@
 #pragma once
 #include "platform.hpp"
+#include <functional>
 
 namespace mp {
 // UI-thread owned. The low-level hook only appends fixed-size records and marks
@@ -73,7 +74,7 @@ class KeyboardReservation {
         // Forced activation attaches to and always detaches from the current
         // foreground and original input queues while restoring exact focus.
         forceForegroundWindow(origin.hwnd,focus);
-        for (int attempt=0; attempt<100 && !hasDestinationFocus(); ++attempt) Sleep(2);
+        for (int attempt=0; attempt<100 && !hasDestinationFocus(); ++attempt) { if (waitTick) waitTick(); Sleep(2); }
         restored=hasDestinationFocus();
     }
     void send(const KeyboardBuffer::Event& event,bool destination) {
@@ -88,6 +89,7 @@ class KeyboardReservation {
     }
 public:
     KeyboardBuffer buffer;
+    std::function<void()> waitTick;
     KeyboardReservation(std::atomic<bool>& active,ULONG_PTR& ownTag):reserved(active),tag(ownTag) {}
     bool active() const noexcept { return reserved.load(); }
     bool intercept(const KBDLLHOOKSTRUCT& event) noexcept {
