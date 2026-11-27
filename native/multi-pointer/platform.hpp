@@ -303,4 +303,26 @@ struct Target {
 // Capacity is reserved before hooks start. Desktop pins are append-only and
 // never replace a live identity; UI event observers retain stable addresses.
 struct TargetSet : std::vector<Target> { bool desktop = false; };
+// A background broker has no foreground entitlement, so a plain
+// SetForegroundWindow is refused. Join the current foreground and target input
+// queues, raise the root through the top of the Z-order and activate it, then
+// always detach. No application input is sent. Callers verify the result.
+inline bool forceForegroundWindow(HWND hwnd, HWND focus = nullptr) {
+    const DWORD self = GetCurrentThreadId();
+    const HWND foreground = GetForegroundWindow();
+    const DWORD foregroundThread = foreground ? GetWindowThreadProcessId(foreground, nullptr) : 0;
+    const DWORD targetThread = GetWindowThreadProcessId(hwnd, nullptr);
+    const bool attachForeground = foregroundThread && foregroundThread != self && AttachThreadInput(self, foregroundThread, TRUE) != FALSE;
+    const bool attachTarget = targetThread && targetThread != self && targetThread != foregroundThread && AttachThreadInput(self, targetThread, TRUE) != FALSE;
+    constexpr UINT flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER;
+    SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0, flags);
+    SetWindowPos(hwnd, HWND_NOTOPMOST, 0, 0, 0, 0, flags);
+    BringWindowToTop(hwnd);
+    const bool activated = SetForegroundWindow(hwnd) != FALSE;
+    SetActiveWindow(hwnd);
+    if (focus) SetFocus(focus);
+    if (attachTarget) AttachThreadInput(self, targetThread, FALSE);
+    if (attachForeground) AttachThreadInput(self, foregroundThread, FALSE);
+    return activated;
+}
 } // namespace mp
