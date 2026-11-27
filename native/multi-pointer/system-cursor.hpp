@@ -187,6 +187,13 @@ public:
         {
             SystemCursor normal;
             if (!normal.hide()) return 10;
+            // Another live broker's guard holds the exclusive desktop lease, so
+            // this lifecycle cannot be exercised here; the skip path itself works.
+            if (normal.skipped) {
+                if (!normal.show() || !normal.shared || read(normal.shared->error)!=ERROR_BUSY) return 20;
+                std::fputs("{\"level\":\"WARN\",\"event\":\"cursor_guard_selftest_skipped\",\"reason\":\"desktop_lease_held_by_another_process\"}\n",stderr);
+                return 0;
+            }
             const auto commands=normal.visibilityCommands;
             for (unsigned repeat=0;repeat<100;++repeat) if (!normal.hide()) return 18;
             if (normal.visibilityCommands!=commands) return 19;
