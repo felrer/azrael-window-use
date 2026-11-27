@@ -65,13 +65,10 @@ class KeyboardReservation {
     void restoreFocus() {
         validateOrigin();
         if (hasDestinationFocus()) { restored=true; return; }
-        const DWORD self=GetCurrentThreadId();
-        const bool attach=self!=origin.thread;
-        require(!attach || AttachThreadInput(self,origin.thread,TRUE),"keyboard_restore","Cannot attach original input thread");
-        // Always detach, including when foreground activation is denied.
-        const bool foreground=GetForegroundWindow()==origin.hwnd || SetForegroundWindow(origin.hwnd)!=FALSE;
-        if (foreground) SetFocus(focus);
-        if (attach) AttachThreadInput(self,origin.thread,FALSE);
+        // Forced activation attaches to and always detaches from the current
+        // foreground and original input queues while restoring exact focus.
+        forceForegroundWindow(origin.hwnd,focus);
+        for (int attempt=0; attempt<100 && !hasDestinationFocus(); ++attempt) Sleep(2);
         requireDestination(); restored=true;
     }
     void send(const KeyboardBuffer::Event& event,bool destination) {
