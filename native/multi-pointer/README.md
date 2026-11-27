@@ -280,9 +280,9 @@ virtualized mouse work. During cooperative `press`, `text` and `batch`, physical
 keys are suppressed and buffered until synchronized original-focus restoration.
 Restoration is best effort; if the exact original focus is not observed, the
 operation completes and buffered user keys are dropped (`droppedEvents`).
-Keyboard input after a click is verified by the clicked HWND holding focus, so
-browser content windows (`Chrome_RenderWidgetHostHWND`) and single-HWND apps
-are accepted.
+Keyboard input after a click is verified by the clicked HWND or its root holding
+focus (Chromium keeps focus on the top-level window and routes keys to the
+clicked content), so browser content windows and single-HWND apps are accepted.
 IME composition itself remains shared and unvirtualized. Foreign
 injection, unsupported devices/targets, mouse queue overflow and missing Raw Input fail
 open in the same way. Own tagged input must be observed by its hook within 20ms;

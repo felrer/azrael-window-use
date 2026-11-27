@@ -293,7 +293,9 @@ class Broker {
             if (thread && GetGUIThreadInfo(thread,&info) && info.hwndFocus &&
                 target(p).surface(GetAncestor(foreground,GA_ROOT)).accepted &&
                 target(p).surface(GetAncestor(info.hwndFocus,GA_ROOT)).accepted &&
-                (!expected || (thread==expected->thread && info.hwndFocus==expected->window))) {
+                // Chromium keeps keyboard focus on its top-level window and
+                // routes keys to the clicked content, so the clicked root counts.
+                (!expected || (thread==expected->thread && (info.hwndFocus==expected->window || info.hwndFocus==expected->root)))) {
                 require(!keyboardFocus || keyboardFocus==info.hwndFocus,"focus_changed","Keyboard focus changed inside the reserved operation; no replay");
                 keyboardFocus=info.hwndFocus; return;
             }
