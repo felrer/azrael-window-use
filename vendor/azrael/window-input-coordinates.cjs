@@ -5,7 +5,7 @@ const native = require('./multi-pointer-mcp.cjs');
 const { windowError } = require('./window-control-errors.cjs');
 const reject = message => { throw windowError('invalid_request', message, { actionExecuted: false }); };
 const coordinate = desktop => ({ type:'integer', minimum:desktop?-100000:0, maximum:desktop?100000:16383 });
-const keepFocus={type:'boolean',description:'Keep the target in front after this input. Omitted: focus returns to the user window 5s after the last input; true: up to 30s or release_switched_input; false: immediately. A physical key restores focus at once; a physical click keeps the user choice.'};
+const keepFocus={type:'boolean',description:'Keep the target in front after this input. true: up to 30s or release_switched_input; omitted or false: focus returns to the user window immediately. A physical key restores focus at once; a physical click keeps the user choice.'};
 const points = (desktop,min=1,max=32) => ({type:'array',minItems:min,maxItems:max,items:{type:'array',minItems:2,maxItems:2,items:coordinate(desktop)}});
 function inputSchema(desktop=false) {
   const definitions=native.toolDefinitions();

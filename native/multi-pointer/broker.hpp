@@ -1068,10 +1068,10 @@ class Broker {
             }
             if (actuation(method)) { executingInput=true; awaitNativeHumanGesture(); }
             auto result=dispatch(method,params,shutdown);
-            // Keep the target in front between operations: default 5s, keepFocus
-            // true 30s, false restores immediately. A following operation resumes.
+            // Keep the target in front between operations only on request: keepFocus
+            // true holds 30s; omitted or false restores immediately.
             const auto keep=params.find("keepFocus");
-            const unsigned holdMs=keep!=params.end() && keep->is_boolean() ? (keep->get<bool>() ? 30000u : 0u) : 5000u;
+            const unsigned holdMs=keep!=params.end() && keep->is_boolean() ? (keep->get<bool>() ? 30000u : 0u) : 0u;
             require(endKeyboard(holdMs),"keyboard_restore","Keyboard reservation cleanup or original-window replay is unresolved");
             if (!keyboardResult.is_null()) result["keyboardReservation"]=keyboardResult;
             executingInput=false;
