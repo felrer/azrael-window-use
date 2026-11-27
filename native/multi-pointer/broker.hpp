@@ -417,6 +417,34 @@ class Broker {
         if (operation) { ++operation->deliveredInputs; ++operation->activationInputs; operation->actionExecuted=true; operation->captionAttempted=true; }
         requireHookObservation(true,before);
     }
+    // A background broker has no foreground entitlement, so a plain
+    // SetForegroundWindow is refused. Join the current foreground and target
+    // input queues, raise the exact root through the top of the Z-order and
+    // activate it, then always detach. No application input is sent.
+    bool forceForeground(Pointer& p) {
+        const HWND hwnd = target(p).hwnd;
+        const DWORD self = GetCurrentThreadId();
+        const HWND foreground = GetForegroundWindow();
+        const DWORD foregroundThread = foreground ? GetWindowThreadProcessId(foreground, nullptr) : 0;
+        const DWORD targetThread = GetWindowThreadProcessId(hwnd, nullptr);
+        const bool attachForeground = foregroundThread && foregroundThread != self && AttachThreadInput(self, foregroundThread, TRUE) != FALSE;
+        const bool attachTarget = targetThread && targetThread != self && targetThread != foregroundThread && AttachThreadInput(self, targetThread, TRUE) != FALSE;
+        constexpr UINT flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER;
+        SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0, flags);
+        SetWindowPos(hwnd, HWND_NOTOPMOST, 0, 0, 0, 0, flags);
+        BringWindowToTop(hwnd);
+        const bool activated = SetForegroundWindow(hwnd) != FALSE;
+        SetActiveWindow(hwnd);
+        if (attachTarget) AttachThreadInput(self, targetThread, FALSE);
+        if (attachForeground) AttachThreadInput(self, foregroundThread, FALSE);
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(200);
+        do {
+            boundary(); target(p).validate();
+            if (target(p).surface(GetAncestor(GetForegroundWindow(), GA_ROOT)).accepted) return true;
+            std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        } while (std::chrono::steady_clock::now() < deadline);
+        return activated;
+    }
     void activateCaption(Pointer& p) {
         require(!operation || !operation->captionAttempted,"foreground","Caption activation was already attempted for this operation; no click replay");
         require(std::none_of(heldKeys.begin(), heldKeys.end(), [](bool held) { return held; }) &&
@@ -501,8 +529,8 @@ class Broker {
         foregroundAttempted = true;
         activationPath = "already_foreground";
         if (!target(p).surface(GetAncestor(GetForegroundWindow(), GA_ROOT)).accepted) {
-            activationPath = "set_foreground_window";
-            const bool activated = SetForegroundWindow(target(p).hwnd) != FALSE;
+            activationPath = "forced_foreground";
+            const bool activated = forceForeground(p);
             actionExecuted = actionExecuted || activated;
             if (operation && activated) operation->actionExecuted=true;
             if (!target(p).surface(GetAncestor(GetForegroundWindow(), GA_ROOT)).accepted) activateCaption(p);

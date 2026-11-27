@@ -418,7 +418,7 @@ Successful results include `mode:"switched"`, `globalInput:true`,
 `physicalCursorObserved`, optional `physicalCursor:{x,y}`, `foregroundHwnd`,
 `foregroundRootHwnd`, `syntheticOwner`, `cleanupPending`, and
 `emergencyHotkey:{chord:"Ctrl+Alt+Pause",registered:boolean}`. Per-request
-`activationPath` is `none`, `already_foreground`, `set_foreground_window`,
+`activationPath` is `none`, `already_foreground`, `forced_foreground`,
 `caption_scan` or `caption_click`; `activationDeliveredInputs` counts accepted
 caption activation inputs. `deliveredInputs` includes those activation inputs;
 cleanup releases are separate. Error partial records also include activation path
@@ -480,11 +480,19 @@ pointer retains a separate logical position; actuation from one never changes
 another pointer's state. No invisible global fallback exists behind `move`.
 
 Before actuation the broker refuses physical buttons/modifiers already held,
-activates the bound root with `SetForegroundWindow`, verifies actual OS foreground,
+force-activates the bound root (below), verifies actual OS foreground,
 and checks that the visible hit window belongs to that exact process and bound
 main-or-owned-popup surface. An accepted foreground owned popup needs no activation.
 Each mouse event and keyboard packet rechecks identity, client point, hit and foreground.
-If the ordinary activation attempt does not make the exact root foreground, the
+A background broker has no foreground entitlement, so a plain
+`SetForegroundWindow` is normally refused. Forced activation therefore attaches
+the broker thread to the current foreground and target input queues, raises the
+exact root to `HWND_TOPMOST` and back to `HWND_NOTOPMOST` without activation,
+calls `BringWindowToTop`, `SetForegroundWindow` and `SetActiveWindow`, always
+detaches both queues, and observes foreground for at most 200ms. It sends no
+application input and changes no setting.
+
+If forced activation does not make the exact root foreground, the
 only preparatory input exception is one natural click on that bound root's exposed
 nonclient caption. This is explicit global Switched input, outside the client
 rectangle; it never substitutes a client or another window's click. At most 64
@@ -506,15 +514,14 @@ After the click, foreground is observed for at most 200ms before proceeding to t
 ordinary client hit gate and requested input. If no exposed caption is found, no
 activation clicks are sent; if checks fail after delivery, the partial error
 reports accepted inputs and does not replay. There is no key/Alt emulation,
-Z-order manipulation, setting change, timeout reset or thread-attachment bypass.
+setting change or timeout reset.
 Custom titlebars extending entirely into the client area and occluded captions
 therefore cannot use this exception. Caption scan/wait budgets are cooperative;
 OS calls and scheduling add latency, and check/input races remain possible.
 
 Failed activation, occlusion, target disappearance, desktop change or short
-`SendInput` delivery returns an error. Model activation does not use
-`AttachThreadInput`; only exact original user-focus restoration may temporarily
-attach input threads, with mandatory detach. No `SetKeyboardState`, PostMessage
+`SendInput` delivery returns an error. Forced model activation and exact original
+user-focus restoration may temporarily attach input threads, with mandatory detach. No `SetKeyboardState`, PostMessage
 input, or APIs in a target process are used.
 
 A keyboard step after a batch click waits for the exact child HWND hit before
