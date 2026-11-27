@@ -35,15 +35,18 @@ test('verified startup failure can detach without reclassifying the failed opera
   assert.deepEqual(f.calls.map(c=>c.method),['collaboration']);
 });
 
-test('post-startup abnormal exit and unknown termination remain distinct and protected',async t=>{
+// A verified abnormal exit leaves no input owner, so it must not retain the
+// session (that blocked service replacement); unknown termination still does.
+test('unknown termination is retained while a verified abnormal exit detaches as unverified restoration',async t=>{
   const f=fixture(t);await f.provider.input('thread',target,{action:'status'});
-  f.setStopped({terminationVerified:true,exitCode:2,signal:null,cleanupVerified:false});
-  await assert.rejects(f.provider.release('thread'),e=>e.exitCode===2&&e.message.includes('exited abnormally'));
-  assert.equal(fs.readdirSync(path.join(f.directory,'state')).length,1);
   f.setStopped({terminationVerified:false,exitCode:null,signal:null});
   await assert.rejects(f.provider.release('thread'),e=>e.exitCode===null&&e.message.includes('termination is unverified'));
-  f.setStopped({terminationVerified:true,exitCode:0,signal:null});
-  await f.provider.release('thread');assert.equal(fs.readdirSync(path.join(f.directory,'state')).length,0);
+  assert.equal(fs.readdirSync(path.join(f.directory,'state')).length,1);
+  f.setStopped({terminationVerified:true,exitCode:2,signal:null,cleanupVerified:false});
+  const released=await f.provider.release('thread');
+  assert.equal(released.detached,true);assert.equal(released.restorationUnverified,true);
+  assert.equal(released.mutationOutcome,'unknown');assert.equal(released.exitCode,2);
+  assert.equal(fs.readdirSync(path.join(f.directory,'state')).length,0);
 });
 
 test('broker preserves startup cause, safe stderr metadata and actual terminal exit', {skip:process.platform!=='win32'},async t=>{
