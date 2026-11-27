@@ -175,8 +175,14 @@ class Ui {
             signals.epoch.fetch_add(1);
         }
     }
+    void finishDeferredRestore() {
+        const LONG previousPhase=inputSafety.setPhase(3);
+        try { keyboardReservation.finishDeferred(); } catch (...) {}
+        inputSafety.setPhase(previousPhase);
+    }
     void tickKeyboardReservation() {
         inputSafety.tick();
+        if (keyboardReservation.deferredDue(GetTickCount64())) finishDeferredRestore();
         if (inputSafety.unavailable()) {
             signals.emergency.store(true);
             signals.explicitStop.store(true);
@@ -197,6 +203,9 @@ class Ui {
             auto& s = instance->signals;
             if (e.dwExtraInfo == s.tag) { instance->routing.observeOwnMouse(static_cast<UINT>(wp),e); s.observeOwn(true); }
             else {
+                // A physical click chooses the user's window; skip deferred restoration.
+                if (!(e.flags&LLMHF_INJECTED) && (wp==WM_LBUTTONDOWN || wp==WM_RBUTTONDOWN || wp==WM_MBUTTONDOWN || wp==WM_XBUTTONDOWN))
+                    instance->keyboardReservation.cancelDeferredByUser();
                 if (instance->routing.requested.load() && (s.disconnected.load() || s.explicitStop.load() || s.emergency.load())) instance->routing.fail(MouseRouting::Fault::staleIntent);
                 const bool routed=!(e.flags&LLMHF_INJECTED) && instance->routing.intercept(static_cast<UINT>(wp),e);
                 if ((e.flags&LLMHF_INJECTED) && instance->routing.capture.load())
@@ -410,10 +419,10 @@ public:
             refreshUserOverlay(); result=keyboardReservation.status();
         }); return result;
     }
-    json endKeyboardReservation() {
+    json endKeyboardReservation(unsigned holdMs=0) {
         json result; invoke([&] {
             inputSafety.setPhase(3);
-            try { keyboardReservation.end(); }
+            try { if (!(holdMs && keyboardReservation.defer(GetTickCount64()+holdMs))) keyboardReservation.end(); }
             catch (const Failure& e) { if (!keyboardReservation.active()) inputSafety.setGate(1,false); refreshUserOverlay(); throw Failure(e.code,e.what(),keyboardReservation.status()); }
             inputSafety.setGate(1,false);
             refreshUserOverlay(); result=keyboardReservation.status();
@@ -537,10 +546,11 @@ public:
     json collaborationState() {
         json result; invoke([&] { result=routing.status(); result["systemCursor"]=systemCursor.status(); result["inputSafety"]=inputSafety.status(); }); return result;
     }
-    void clear() { invoke([&] { routing.disable(); signals.collaborationRequested.store(false); const bool restored=syncSystemCursor(); overlays.clear(); retiring.clear(); require(restored,"cursor_visibility","System cursor restoration failed"); }); }
+    void clear() { invoke([&] { finishDeferredRestore(); routing.disable(); signals.collaborationRequested.store(false); const bool restored=syncSystemCursor(); overlays.clear(); retiring.clear(); require(restored,"cursor_visibility","System cursor restoration failed"); }); }
     void close() { PostMessageW(controller, WM_CLOSE, 0, 0); }
     int loop() { MSG msg{}; int r = 0; while ((r = GetMessageW(&msg, nullptr, 0, 0)) > 0) { TranslateMessage(&msg); DispatchMessageW(&msg); } return r < 0 ? 1 : 0; }
     ~Ui() {
+        finishDeferredRestore();
         routing.disable(); if (controller) KillTimer(controller,2);
         if (!systemCursor.stop()) std::fprintf(stderr,"{\"level\":\"ERROR\",\"event\":\"cursor_guard_shutdown_failed\"}\n");
         if (mouse) UnhookWindowsHookEx(mouse);

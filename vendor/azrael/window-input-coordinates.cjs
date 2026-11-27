@@ -5,16 +5,18 @@ const native = require('./multi-pointer-mcp.cjs');
 const { windowError } = require('./window-control-errors.cjs');
 const reject = message => { throw windowError('invalid_request', message, { actionExecuted: false }); };
 const coordinate = desktop => ({ type:'integer', minimum:desktop?-100000:0, maximum:desktop?100000:16383 });
+const keepFocus={type:'boolean',description:'Keep the target in front after this input. Omitted: focus returns to the user window 5s after the last input; true: up to 30s or release_switched_input; false: immediately. A physical key restores focus at once; a physical click keeps the user choice.'};
 const points = (desktop,min=1,max=32) => ({type:'array',minItems:min,maxItems:max,items:{type:'array',minItems:2,maxItems:2,items:coordinate(desktop)}});
 function inputSchema(desktop=false) {
   const definitions=native.toolDefinitions();
   const operationId=definitions.find(d=>d.name==='click').inputSchema.properties.operationId;
-  const click={type:'object',properties:{points:points(desktop,1,1),button:{type:'string',enum:['left','right','middle']},operationId},required:['points'],additionalProperties:false};
-  const drag={type:'object',properties:{points:points(desktop,2,32),button:{type:'string',enum:['left']},durationMs:{type:'integer',minimum:50,maximum:2000},operationId},required:['points'],additionalProperties:false};
+  const click={type:'object',properties:{points:points(desktop,1,1),button:{type:'string',enum:['left','right','middle']},operationId,keepFocus},required:['points'],additionalProperties:false};
+  const drag={type:'object',properties:{points:points(desktop,2,32),button:{type:'string',enum:['left']},durationMs:{type:'integer',minimum:50,maximum:2000},operationId,keepFocus},required:['points'],additionalProperties:false};
   const variants=definitions.filter(d=>['status','collaboration','scroll','press','text','batch'].includes(d.name)).map(d=>{
     const properties={action:{type:'string',enum:[d.name]},...structuredClone(d.inputSchema.properties)};
     delete properties.pointerId;delete properties.x;delete properties.y;
     properties.points=points(desktop,1,1);
+    if(!['status','collaboration'].includes(d.name))properties.keepFocus=keepFocus;
     if(d.name==='batch') {
       const click=properties.steps.items.oneOf[0];
       delete click.properties.x;delete click.properties.y;click.properties.points=points(desktop,1,1);
