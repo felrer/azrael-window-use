@@ -30,7 +30,7 @@ Broker failures preserve the initial stage, method and native code separately fr
 
 An OS launch failure with no process ID leaves no native input owner to detach. A broker started with a PID still requires verified cleanup. If a switched request and its cleanup both fail, the request keeps the initial failure and reports cleanup separately; input is never replayed.
 
-Connection adapters remain the MCP-facing endpoint. They reconnect for subsequent operations after replacement. A dispatched operation whose reply is lost returns an unknown outcome and is never automatically resent. UIA and capture references, selected-window handles and temporary grants from the old generation are not accepted by the successor. The caller must discover/capture again and obtain any necessary approval. An idle connection does not keep an old service version active indefinitely.
+Connection adapters remain the MCP-facing endpoint. An adapter answers MCP initialization and tool listing from its static tool definitions immediately, so a client connection timeout never depends on candidate hashing or a cold service start; service start or upgrade runs in the background (up to 60s), tool calls wait for it, and a failed start is retried by the next call. They reconnect for subsequent operations after replacement. A dispatched operation whose reply is lost returns an unknown outcome and is never automatically resent. UIA and capture references, selected-window handles and temporary grants from the old generation are not accepted by the successor. The caller must discover/capture again and obtain any necessary approval. An idle connection does not keep an old service version active indefinitely.
 
 ## Distribution
 

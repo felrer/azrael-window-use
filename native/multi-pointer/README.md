@@ -280,8 +280,8 @@ virtualized mouse work. During cooperative `press`, `text` and `batch`, physical
 keys are suppressed and buffered until synchronized original-focus restoration.
 Restoration is best effort; if the exact original focus is not observed, the
 operation completes and buffered user keys are dropped (`droppedEvents`).
-Restoration is deferred (`keepFocus` request parameter: omitted 5s, true 30s,
-false immediate). During the deferral physical keys are buffered and trigger
+Restoration is deferred only with `keepFocus:true` (up to 30s); omitted or
+false restores immediately. During the deferral physical keys are buffered and trigger
 restoration plus replay; a physical click cancels it; the next operation resumes
 with the same original destination; cleanup restores pending focus.
 Keyboard input after a click is verified by the clicked HWND or its root holding
