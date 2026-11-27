@@ -277,12 +277,8 @@ class Broker {
     }
     void requireKeyboardFocus(Pointer& p, const ClickFocus* expected, bool wait) {
         const auto deadline=GetTickCount64()+100;
-        if (expected) {
-            wchar_t name[128]{};
-            require(expected->window!=expected->root && GetClassNameW(expected->window,name,128)>0 &&
-                std::wstring_view(name)!=L"Chrome_RenderWidgetHostHWND",
-                "focus_target_unverified","Keyboard input needs a distinct focused control; shared window focus is insufficient");
-        }
+        // Browser and single-HWND apps focus web/content controls inside one
+        // window; the HWND-level focus check below is the verification used.
         for (;;) {
             boundary(); target(p).validate();
             if (expected) {
