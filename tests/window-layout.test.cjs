@@ -5,7 +5,8 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
-const { createLayout, rectangle } = require('../vendor/azrael/window-layout.cjs');
+const { createLayout, rectangle, autoChoices, userCells } = require('../vendor/azrael/window-layout.cjs');
+const { layoutSettings } = require('../src/layout-settings.cjs');
 const { PermissionService } = require('../src/permissions.cjs');
 const { createRuntime } = require('../src/runtime.cjs');
 
@@ -31,12 +32,12 @@ test('layout auto-assigns agent cells, refuses held cells and releases with the 
   assert.deepEqual(b.reserve({ session: 's2', window: win(3), cells: [3, 6] }).cells, [3, 6]);
   // Re-placing a window moves its reservation.
   const moved = a.reserve({ session: 's1', window: win(1), cells: [1] });
-  assert.deepEqual(moved, { cells: [1], previous: [1, 4] });
+  assert.deepEqual([moved.cells, moved.previous, moved.grid, moved.rectangle], [[1], [1, 4], { columns: 3, rows: 2 }, { columns: 3, rows: 2, column: 0, row: 0, columnSpan: 1, rowSpan: 1 }]);
   const summary = b.summary('s2');
   assert.deepEqual(summary.freeAgentCells, [4]);
   assert.deepEqual(summary.held.map(h => [h.cells, h.workspaceName, h.isCurrentSession]), [[[1], 'A', false], [[2, 5], 'B', true], [[3, 6], 'B', true]]);
   assert.deepEqual(a.cellsOf(win(1), 's1'), { cells: [1], workspaceName: 'A', isCurrentSession: true });
-  a.restore({ session: 's1', window: win(1), previous: [1, 4] });
+  a.restore({ session: 's1', window: win(1), previous: [1, 4], grid: { columns: 3, rows: 2 } });
   assert.deepEqual(a.cellsOf(win(1), 's1').cells, [1, 4]);
   a.releaseSession();
   assert.equal(a.cellsOf(win(1), 's1'), undefined);
@@ -45,6 +46,35 @@ test('layout auto-assigns agent cells, refuses held cells and releases with the 
   const dead = createLayout({ directory, alive: pid => pid !== 4242 });
   dead.reserve({ session: 's3', window: win(9, 4242), cells: [4] });
   assert.equal(dead.claims().has(4), false);
+});
+
+test('the grid comes from settings: other sizes, automatic order, user column and grid changes', t => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'window-layout-grid-'));
+  t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+  const settings = layoutSettings(directory);
+  assert.deepEqual(settings.read(), { columns: 3, rows: 2 });
+  for (const bad of [{ columns: 1, rows: 2 }, { columns: 7, rows: 2 }, { columns: 3, rows: 5 }, { columns: 3, rows: 2, extra: 1 }, { columns: 2.5, rows: 2 }]) assert.throws(() => settings.save(bad), { code: 'invalid_settings' });
+  fs.writeFileSync(settings.file, '{broken');
+  assert.deepEqual(settings.read(), { columns: 3, rows: 2 });
+  assert.deepEqual(settings.save({ columns: 4, rows: 2 }), { columns: 4, rows: 2 });
+  assert.deepEqual(autoChoices({ columns: 4, rows: 2 }), [[1, 5], [2, 6], [3, 7], [1], [5], [2], [6], [3], [7]]);
+  assert.deepEqual(autoChoices({ columns: 2, rows: 1 }), [[1]]);
+  assert.deepEqual(userCells({ columns: 4, rows: 3 }), [4, 8, 12]);
+  assert.deepEqual(rectangle([2, 3, 6, 7], { columns: 4, rows: 2 }), { columns: 4, rows: 2, column: 1, row: 0, columnSpan: 2, rowSpan: 2 });
+  assert.throws(() => rectangle([7], { columns: 3, rows: 2 }), err => err.code === 'invalid_request' && /1-6/.test(err.message));
+  const cells = path.join(directory, 'layout');
+  const layout = createLayout({ directory: cells, grid: () => settings.read() });
+  assert.deepEqual(layout.reserve({ session: 's', window: win(1) }).cells, [1, 5]);
+  assert.deepEqual(layout.reserve({ session: 's', window: win(2) }).cells, [2, 6]);
+  assert.deepEqual(layout.reserve({ session: 's', window: win(3) }).cells, [3, 7]);
+  const summary = layout.summary('s');
+  assert.deepEqual([summary.grid, summary.numbering, summary.userCells, summary.freeAgentCells], ['4x2', '1-4 top row, 5-8 bottom row', [4, 8], []]);
+  // Changing the grid drops reservations made for the old size.
+  settings.save({ columns: 3, rows: 3 });
+  assert.equal(layout.claims().size, 0);
+  const three = layout.summary('s');
+  assert.deepEqual([three.numbering, three.userCells, three.freeAgentCells], ['1-3 top row, 4-6 row 2, 7-9 bottom row', [3, 6, 9], [1, 2, 4, 5, 7, 8]]);
+  assert.deepEqual(layout.reserve({ session: 's', window: win(1) }).rectangle, { columns: 3, rows: 3, column: 0, row: 0, columnSpan: 1, rowSpan: 3 });
 });
 
 test('place_window reserves cells and sends the grid rectangle to the native backend', { skip: process.platform !== 'win32' }, async t => {
@@ -87,9 +117,11 @@ test('place_window reserves cells and sends the grid rectangle to the native bac
 test('MCP results carry layout, cells and fitted', () => {
   const { callResult } = require('../vendor/azrael/window-control-mcp.cjs');
   const parse = r => JSON.parse(callResult(r).content[0].text);
-  const listed = parse({ candidates: [{ windowId: 'w', appName: 'a.exe', title: 't', minimized: false, layout: { cells: [1, 4], workspaceName: 'A', isCurrentSession: true, extra: 1 } }], layout: { held: [{ cells: [1, 4, 9], workspaceName: 'A', isCurrentSession: false }], freeAgentCells: [2, 5] } });
+  const listed = parse({ candidates: [{ windowId: 'w', appName: 'a.exe', title: 't', minimized: false, layout: { cells: [1, 4], workspaceName: 'A', isCurrentSession: true, extra: 1 } }], layout: { held: [{ cells: [1, 4, 25], workspaceName: 'A', isCurrentSession: false }], freeAgentCells: [2, 5] } });
   assert.deepEqual(listed.candidates[0].layout, { cells: [1, 4], workspaceName: 'A', isCurrentSession: true });
-  assert.deepEqual(listed.layout, { grid: '3x2', numbering: '1-3 top row, 4-6 bottom row', userCells: [3, 6], held: [{ cells: [1, 4], workspaceName: 'A', isCurrentSession: false }], freeAgentCells: [2, 5] });
+  assert.deepEqual(listed.layout, { grid: '3x2', numbering: '', userCells: [], held: [{ cells: [1, 4], workspaceName: 'A', isCurrentSession: false }], freeAgentCells: [2, 5] });
+  const wide = parse({ layout: { grid: '4x2', numbering: '1-4 top row, 5-8 bottom row', userCells: [4, 8], held: [], freeAgentCells: [1, 2, 3, 5, 6, 7] } });
+  assert.deepEqual(wide.layout, { grid: '4x2', numbering: '1-4 top row, 5-8 bottom row', userCells: [4, 8], held: [], freeAgentCells: [1, 2, 3, 5, 6, 7] });
   const placed = parse({ windowId: 'w', state: 'ready', cells: [2, 5], fitted: false, observationRequired: true });
   assert.deepEqual([placed.cells, placed.fitted, placed.observationRequired], [[2, 5], false, true]);
 });

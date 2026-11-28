@@ -5,7 +5,7 @@ const path = require('node:path');
 const os = require('node:os');
 const tasks = require('./window-task-macros.cjs');
 const { createRegistry, createLeaseCoordinator } = require('./window-control-occupancy.cjs');
-const { createLayout, rectangle } = require('./window-layout.cjs');
+const { createLayout, MAX_CELLS } = require('./window-layout.cjs');
 const ACTIONS = Object.freeze(['invoke', 'setValue', 'toggle', 'select', 'expand', 'collapse', 'scroll']);
 const TOOLS = Object.freeze(['context', 'capture_desktop', 'desktop_input', 'release_desktop_input', 'list_windows', 'inspect', 'press_key', 'list_task_macros', 'save_task_macro', 'run_task_macro', 'capture', 'switched_input', 'release_switched_input', 'status', 'restore_window', 'invoke', 'set_value', 'toggle', 'select', 'expand', 'collapse', 'scroll', 'resize', 'run_size_macro', 'place_window']);
 const OVERLAY_LABELS = Object.freeze({ capture: '화면 확인 중', inspect: '화면 요소 확인 중', invoke: '버튼 실행 중', set_value: '입력값 변경 중', toggle: '전환 중', select: '항목 선택 중', expand: '펼치는 중', collapse: '접는 중', scroll: '스크롤 중', press_key: '키 전달 중', wait_for: '결과 대기 중', assert: '결과 확인 중', resize: '창 크기 변경 중', run_size_macro: '창 크기 변경 중', place_window: '창 배치 중', run_task_macro: '매크로 실행 중' });
@@ -56,14 +56,14 @@ function macro(value) {
   if (!Array.isArray(value.steps) || value.steps.length < 1 || value.steps.length > 10) fail('Macros require 1 to 10 steps');
   return { id: value.id, name: value.name, steps: value.steps.map(step => { keys(step, ['widthDip', 'heightDip'], ['widthDip', 'heightDip']); return { widthDip: size(step.widthDip), heightDip: size(step.heightDip) }; }) };
 }
-function createWindowOwner({ backend, authorize, approve, requestPermission, context, desktopCapture, desktopInput, resolveDesktopWindow, releaseDesktopInput, visualizeAction, observationAllowed, switchedInput, onUserStop = () => {}, onOverlayError = () => {}, codexHome = process.env.CODEX_HOME || path.join(os.homedir(), '.codex'), now = Date.now, occupancyDirectory, workspacePath, workspaceName = 'Azrael', isCancelled = () => false, leaseWaitMs = 30000 }) {
+function createWindowOwner({ backend, layoutGrid, authorize, approve, requestPermission, context, desktopCapture, desktopInput, resolveDesktopWindow, releaseDesktopInput, visualizeAction, observationAllowed, switchedInput, onUserStop = () => {}, onOverlayError = () => {}, codexHome = process.env.CODEX_HOME || path.join(os.homedir(), '.codex'), now = Date.now, occupancyDirectory, workspacePath, workspaceName = 'Azrael', isCancelled = () => false, leaseWaitMs = 30000 }) {
   if (!backend || typeof backend.request !== 'function' || typeof authorize !== 'function') fail('Backend and authorization required');
   const scopedBindings = new Map(); const bindings = new Map(); const candidates = new Map(); const selections = new Map(); const taskStore = tasks.createStore(codexHome, workspacePath); let queue = Promise.resolve(); let disposed = false;
   const userStoppedTargets = new Map();
   const allBindings = () => [...new Set([...bindings.values(),...scopedBindings.values()])];
   const hasBinding = (thread,b) => b.thread===thread && (bindings.get(thread)===b || scopedBindings.get(b.targetId)===b);
   const leases = createLeaseCoordinator({directory:path.join(occupancyDirectory || path.join(codexHome,'azrael','window-use','occupancy'),'claims'),now,workspaceName});
-  const layout = createLayout({directory:path.join(occupancyDirectory || path.join(codexHome,'azrael','window-use','occupancy'),'layout'),now,workspaceName});
+  const layout = createLayout({directory:path.join(occupancyDirectory || path.join(codexHome,'azrael','window-use','occupancy'),'layout'),now,workspaceName,...(layoutGrid?{grid:layoutGrid}:{})});
   const liveKeysOf = raw => Array.isArray(raw) ? new Set(raw.map(w => layout.windowKey(w))) : undefined;
   const activeLeases = new Map(), sessionCleanups = new Map();
   async function withLease(thread,identity,control,check,fn) {
@@ -404,7 +404,7 @@ function createWindowOwner({ backend, authorize, approve, requestPermission, con
         if (tool === 'run_task_macro') {allowed.push('definition','macroId','parameters');if(Boolean(args?.definition) === Boolean(args?.macroId)) fail('Provide definition or macroId');if(args?.definition) args = {...args,definition:tasks.definition(args.definition)};if(args?.macroId) str(args.macroId,128);if(args?.parameters !== undefined && !plain(args.parameters)) fail('Invalid task parameters');args = {...args,parameters:{...(args.parameters || {})}};}
         if (tool === 'resize') { allowed.push('widthDip', 'heightDip'); required.push('widthDip', 'heightDip'); }
         if (tool === 'run_size_macro') { allowed.push('macroId'); required.push('macroId'); }
-        if (tool === 'place_window') { allowed.push('cells'); if (Object.hasOwn(args, 'cells')) { rectangle(args.cells); args = { ...args, cells: [...args.cells] }; } }
+        if (tool === 'place_window') { allowed.push('cells'); if (Object.hasOwn(args, 'cells')) { if (!Array.isArray(args.cells) || args.cells.length > MAX_CELLS || args.cells.some(c => !Number.isInteger(c) || c < 1 || c > MAX_CELLS) || new Set(args.cells).size !== args.cells.length) throw windowError('invalid_request', 'cells must be distinct positive cell numbers of the layout grid'); args = { ...args, cells: [...args.cells] }; } }
         keys(args, allowed, required); if (Object.hasOwn(args, 'windowId')) str(args.windowId);
         if (ACTIONS.includes(action) || action === 'pressKey') {
           str(args.observationId); str(args.elementId);
@@ -495,10 +495,10 @@ function createWindowOwner({ backend, authorize, approve, requestPermission, con
           const liveKeys = liveKeysOf(await backend.request('listWindows', {}));
           await guard(b, thread, generation);
           if (Array.isArray(args.cells) && !args.cells.length) { layout.releaseWindow(b.identity); return { ...view(b), cells: [], layout: layout.summary(thread, liveKeys) }; }
-          const { cells, previous } = layout.reserve({ session: thread, window: b.identity, cells: args.cells, liveKeys });
+          const { cells, previous, grid, rectangle } = layout.reserve({ session: thread, window: b.identity, cells: args.cells, liveKeys });
           let placed;
-          try { placed = await request(b, thread, generation, 'place', rectangle(cells)); }
-          catch (error) { if (error.mutationOutcome !== 'unknown') layout.restore({ session: thread, window: b.identity, previous }); throw error; }
+          try { placed = await request(b, thread, generation, 'place', rectangle); }
+          catch (error) { if (error.mutationOutcome !== 'unknown') layout.restore({ session: thread, window: b.identity, previous, grid }); throw error; }
           b.observation = null; b.used = true;
           return { ...view(b), cells, fitted: placed?.fitted === true, observationRequired: true, layout: layout.summary(thread, liveKeys) };
         }

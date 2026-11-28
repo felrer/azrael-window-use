@@ -13,6 +13,7 @@ const {createHostTransport}=require('./host-transport.cjs');
 const {normalizeExecutable}=require('./platform-paths.cjs');
 async function runHost({config=configuration()}={}) {
   let permissions,service,closing=false,transport,icons,agentOverlay;
+  const layoutGrid=require('./layout-settings.cjs').layoutSettings(config.directory);
   const sessions=new Map(),log=createLogger(path.join(config.directory,'logs'),config.version);
   const policies=()=>[permissions,...[...sessions.values()].map(s=>s.permissions)].filter(Boolean);
   const allApprovals=()=>policies().flatMap(p=>p.approvals());
@@ -22,6 +23,7 @@ async function runHost({config=configuration()}={}) {
   function snapshot(view){
     const describe=(identity,priority=false)=>identity.locked?{...identity,icon:null,iconState:'ready'}:{...identity,icon:icons.get(identity.executable,priority),iconState:icons.state(identity.executable)};
     const settings=permissions.snapshot();settings.protectedApps=settings.protectedApps.map(i=>describe(i));settings.allowedApps=settings.allowedApps.map(i=>describe(i));
+    settings.layoutGrid=layoutGrid.read();
     return {version:config.version,settings,connection:{id:'',clientName:'',connected:sessions.size>0,stopped:permissions.stopped},approvals:allApprovals().map(r=>({...r,app:describe(r.app,true)})),theme:permissions.state.theme,view};
   }
   function broadcast(){if(!permissions||closing)return;for(const request of allApprovals())icons.get(request.app.executable,true);for(const view of ['settings','approval'])transport.send({event:'snapshot',view,snapshot:snapshot(view)});}
@@ -41,11 +43,12 @@ async function runHost({config=configuration()}={}) {
     fields(request, ['action','payload']);
     const { action, payload } = request;
     if (typeof action !== 'string') throw fail('invalid_arguments', '알 수 없는 요청입니다.');
-    if (['setEnabled','setMode','setTheme','addProtectedApp','addAllowedApp','resetSettings','removeProtectedApp','removeAllowedApp','resume'].includes(action) && entry.view !== 'settings') throw fail('permission_denied','설정창에서만 변경할 수 있습니다.');
+    if (['setEnabled','setMode','setTheme','setLayoutGrid','addProtectedApp','addAllowedApp','resetSettings','removeProtectedApp','removeAllowedApp','resume'].includes(action) && entry.view !== 'settings') throw fail('permission_denied','설정창에서만 변경할 수 있습니다.');
     switch (action) {
       case 'setEnabled': fields(payload,['enabled']); permissions.save({enabled:payload.enabled}); break;
       case 'setMode': fields(payload,['mode']); permissions.save({mode:payload.mode}); break;
       case 'setTheme': fields(payload,['theme']); permissions.save({theme:payload.theme}); break;
+      case 'setLayoutGrid': fields(payload,['columns','rows']); layoutGrid.save({columns:payload.columns,rows:payload.rows}); break;
       case 'addAllowedApp':
       case 'addProtectedApp': {
         let selected;
@@ -66,7 +69,7 @@ async function runHost({config=configuration()}={}) {
         } else permissions.save({protectedApps:[...permissions.state.protectedApps,executable],allowedApps:permissions.state.allowedApps.filter(exe=>exe!==executable)});
         break;
       }
-      case 'resetSettings': fields(payload,[]); permissions.save({enabled:true,mode:'ask',protectedApps:[],allowedApps:[],theme:'system'}); break;
+      case 'resetSettings': fields(payload,[]); permissions.save({enabled:true,mode:'ask',protectedApps:[],allowedApps:[],theme:'system'}); layoutGrid.save({columns:3,rows:2}); break;
       case 'removeProtectedApp':
         fields(payload,['executable']);
         if (permissions.selfApps.has(normalizeExecutable(payload.executable))) throw fail('security_app_blocked','Window Use 자체 UI는 보호 해제할 수 없습니다.');

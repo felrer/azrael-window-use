@@ -1,36 +1,46 @@
 'use strict';
-// Screen layout reservations: the primary monitor work area is a 3x2 grid.
-// Cells are numbered row-major (1-3 top row, 4-6 bottom row). Agents work in
-// the left and middle columns; the right column (3, 6) is the user's area and
-// is assigned only on explicit request. Reservations are files shared by every
+// Screen layout reservations over a columns x rows grid of the primary monitor
+// work area (default 3x2, set in Window Use settings). Cells are numbered
+// row-major from 1 (for 3x2: 1-3 top row, 4-6 bottom row). Agents work in all
+// columns but the right-most; the right-most column is the user's area and is
+// assigned only on explicit request. Reservations are files shared by every
 // Window Use host on the desktop; a reservation lapses when its host process
-// exits, its session closes, or its window disappears from the live list.
+// exits, its session closes, its window disappears from the live list, or the
+// grid size changes.
 const fs = require('node:fs');
 const path = require('node:path');
 const { randomUUID, createHash } = require('node:crypto');
 const { windowError } = require('./window-control-errors.cjs');
-const COLUMNS = 3, ROWS = 2, CELLS = COLUMNS * ROWS;
-const USER_CELLS = Object.freeze([3, 6]);
-// Auto-assignment order: a full-height left column, then the middle column,
-// then single cells in the same columns.
-const AUTO = Object.freeze([[1, 4], [2, 5], [1], [4], [2], [5]]);
+const DEFAULT_GRID = Object.freeze({ columns: 3, rows: 2 });
+const MAX_CELLS = 24;
 const text = (v, max = 256) => typeof v === 'string' && v.length > 0 && v.length <= max && !/[\x00-\x1f]/.test(v);
 const windowKey = w => createHash('sha256').update(JSON.stringify(['hwnd', 'pid', 'processCreated', 'executable'].map(k => w[k]))).digest('hex');
-function rectangle(cells) {
-  if (!Array.isArray(cells) || cells.length > CELLS || cells.some(c => !Number.isInteger(c) || c < 1 || c > CELLS) || new Set(cells).size !== cells.length) {
-    throw windowError('invalid_request', 'cells must be distinct integers 1-6 (1-3 top row, 4-6 bottom row)');
+const gridName = g => g.columns + 'x' + g.rows;
+const cellAt = (g, column, row) => row * g.columns + column + 1;
+const numbering = g => Array.from({ length: g.rows }, (_, row) => cellAt(g, 0, row) + '-' + cellAt(g, g.columns - 1, row) + (row === 0 ? ' top row' : row === g.rows - 1 ? ' bottom row' : ' row ' + (row + 1))).join(', ');
+const columnCells = (g, column) => Array.from({ length: g.rows }, (_, row) => cellAt(g, column, row));
+const userCells = g => columnCells(g, g.columns - 1);
+const agentCells = g => Array.from({ length: g.columns * g.rows }, (_, i) => i + 1).filter(c => (c - 1) % g.columns !== g.columns - 1);
+// Auto-assignment order: each agent column at full height from the left, then
+// single cells in the same order.
+const autoChoices = g => [...Array.from({ length: g.columns - 1 }, (_, c) => columnCells(g, c)), ...(g.rows > 1 ? Array.from({ length: g.columns - 1 }, (_, c) => columnCells(g, c).map(cell => [cell])).flat() : [])];
+function rectangle(cells, g = DEFAULT_GRID) {
+  const count = g.columns * g.rows;
+  if (!Array.isArray(cells) || cells.length > count || cells.some(c => !Number.isInteger(c) || c < 1 || c > count) || new Set(cells).size !== cells.length) {
+    throw windowError('invalid_request', 'cells must be distinct integers 1-' + count + ' (' + gridName(g) + ' grid: ' + numbering(g) + ')');
   }
   if (!cells.length) return null;
-  const cols = cells.map(c => (c - 1) % COLUMNS), rows = cells.map(c => Math.floor((c - 1) / COLUMNS));
+  const cols = cells.map(c => (c - 1) % g.columns), rows = cells.map(c => Math.floor((c - 1) / g.columns));
   const column = Math.min(...cols), row = Math.min(...rows);
   const columnSpan = Math.max(...cols) - column + 1, rowSpan = Math.max(...rows) - row + 1;
-  if (columnSpan * rowSpan !== cells.length) throw windowError('invalid_request', 'cells must form one filled rectangle, for example [1,4], [1,2] or [1,2,4,5]');
-  return { columns: COLUMNS, rows: ROWS, column, row, columnSpan, rowSpan };
+  if (columnSpan * rowSpan !== cells.length) throw windowError('invalid_request', 'cells must form one filled rectangle of the ' + gridName(g) + ' grid (' + numbering(g) + ')');
+  return { columns: g.columns, rows: g.rows, column, row, columnSpan, rowSpan };
 }
-const describe = s => 'Free agent cells: ' + (s.freeAgentCells.join(', ') || 'none') + '; held: ' + (s.held.map(h => '[' + h.cells.join(',') + '] ' + (h.isCurrentSession ? 'this session' : h.workspaceName)).join('; ') || 'none') + '.';
-function createLayout({ directory, workspaceName = 'Azrael', now = Date.now, alive = pid => { try { process.kill(pid, 0); return true; } catch (e) { return e.code === 'EPERM'; } } }) {
+const describe = s => 'Grid ' + s.grid + ' (' + s.numbering + '). Free agent cells: ' + (s.freeAgentCells.join(', ') || 'none') + '; user cells: ' + s.userCells.join(', ') + '; held: ' + (s.held.map(h => '[' + h.cells.join(',') + '] ' + (h.isCurrentSession ? 'this session' : h.workspaceName)).join('; ') || 'none') + '.';
+function createLayout({ directory, workspaceName = 'Azrael', grid = () => DEFAULT_GRID, now = Date.now, alive = pid => { try { process.kill(pid, 0); return true; } catch (e) { return e.code === 'EPERM'; } } }) {
   const owner = randomUUID();
   const file = cell => path.join(directory, 'cell-' + cell + '.json');
+  const currentGrid = () => { const g = grid(); return g && Number.isInteger(g.columns) && Number.isInteger(g.rows) && g.columns >= 2 && g.rows >= 1 && g.columns * g.rows <= MAX_CELLS ? { columns: g.columns, rows: g.rows } : { ...DEFAULT_GRID }; };
   function locked(fn) {
     fs.mkdirSync(directory, { recursive: true });
     if (!fs.lstatSync(directory).isDirectory() || fs.lstatSync(directory).isSymbolicLink()) throw new Error('Invalid layout directory');
@@ -57,51 +67,62 @@ function createLayout({ directory, workspaceName = 'Azrael', now = Date.now, ali
       return r;
     } catch { return null; }
   }
-  // Reads every cell, dropping reservations whose host or window is gone.
-  // liveKeys, when given, is the set of window keys currently on screen.
-  function claims(liveKeys) {
-    const result = new Map();
-    for (let cell = 1; cell <= CELLS; cell++) {
+  // Reads every cell of the current grid, dropping reservations whose host or
+  // window is gone or that were made for another grid size. liveKeys, when
+  // given, is the set of window keys currently on screen.
+  function claims(liveKeys, g = currentGrid()) {
+    const result = new Map(), count = g.columns * g.rows;
+    for (let cell = 1; cell <= MAX_CELLS; cell++) {
       const r = readCell(cell);
       if (!r) continue;
-      if (!alive(r.pid) || !alive(r.targetPid) || (liveKeys && !liveKeys.has(r.window))) { try { fs.unlinkSync(file(cell)); } catch {} continue; }
+      if (cell > count || r.grid !== gridName(g) || !alive(r.pid) || !alive(r.targetPid) || (liveKeys && !liveKeys.has(r.window))) { try { fs.unlinkSync(file(cell)); } catch {} continue; }
       result.set(cell, r);
     }
     return result;
   }
   const view = (r, session) => ({ workspaceName: text(r.workspaceName) ? r.workspaceName : 'Azrael', isCurrentSession: r.owner === owner && r.session === session });
+  const record = (session, window, g) => ({ schema: 1, owner, session, pid: process.pid, workspaceName, grid: gridName(g), window: windowKey(window), targetPid: window.pid, updatedAt: now() });
+  function summary(session, liveKeys, current, g = currentGrid()) {
+    current ||= claims(liveKeys, g);
+    const held = new Map();
+    for (const [cell, r] of current) { const entry = held.get(r.window) || { cells: [], ...view(r, session) }; entry.cells.push(cell); held.set(r.window, entry); }
+    return { grid: gridName(g), columns: g.columns, rows: g.rows, numbering: numbering(g), userCells: userCells(g), held: [...held.values()], freeAgentCells: agentCells(g).filter(c => !current.has(c)) };
+  }
   return {
-    COLUMNS, ROWS, USER_CELLS, claims,
-    rectangle,
+    claims, summary, windowKey,
+    grid: currentGrid,
+    rectangle: (cells, g = currentGrid()) => rectangle(cells, g),
     // Reserves cells for one window. Explicit cells fail when another window
-    // holds any of them; omitted cells take the first free AUTO choice.
+    // holds any of them; omitted cells take the first free automatic choice.
+    // Returns the grid used so placement and reservation always agree.
     reserve({ session, window, cells, liveKeys }) {
-      const key = windowKey(window);
+      const key = windowKey(window), g = currentGrid();
+      if (cells) rectangle(cells, g);
       return locked(() => {
-        const current = claims(liveKeys);
+        const current = claims(liveKeys, g);
         const previous = [...current].filter(([, r]) => r.window === key).map(([cell]) => cell);
         const free = cell => !current.has(cell) || current.get(cell).window === key;
         let chosen = cells;
         if (chosen) {
           const taken = chosen.filter(cell => !free(cell));
-          if (taken.length) throw windowError('window_busy', 'Cells ' + taken.join(', ') + ' are held by another window. ' + describe(this.summary(session, liveKeys, current)), { actionExecuted: false });
+          if (taken.length) throw windowError('window_busy', 'Cells ' + taken.join(', ') + ' are held by another window. ' + describe(summary(session, liveKeys, current, g)), { actionExecuted: false });
         } else {
-          chosen = AUTO.find(option => option.every(free));
-          if (!chosen) throw windowError('window_busy', 'No free agent cell; pass cells explicitly (3 and 6 are the user area) or wait. ' + describe(this.summary(session, liveKeys, current)), { actionExecuted: false });
+          chosen = autoChoices(g).find(option => option.every(free));
+          if (!chosen) throw windowError('window_busy', 'No free agent cell; pass cells explicitly or wait. ' + describe(summary(session, liveKeys, current, g)), { actionExecuted: false });
         }
         for (const cell of previous) if (!chosen.includes(cell)) { try { fs.unlinkSync(file(cell)); } catch {} }
-        const record = { schema: 1, owner, session, pid: process.pid, workspaceName, window: key, targetPid: window.pid, updatedAt: now() };
-        for (const cell of chosen) fs.writeFileSync(file(cell), JSON.stringify(record), { mode: 0o600 });
-        return { cells: [...chosen].sort((a, b) => a - b), previous };
+        const value = JSON.stringify(record(session, window, g));
+        for (const cell of chosen) fs.writeFileSync(file(cell), value, { mode: 0o600 });
+        return { cells: [...chosen].sort((a, b) => a - b), previous, grid: g, rectangle: rectangle(chosen, g) };
       });
     },
     // Restores the cells a window held before a failed placement.
-    restore({ session, window, previous }) {
+    restore({ session, window, previous, grid: g }) {
       const key = windowKey(window);
       locked(() => {
-        for (const [cell, r] of claims()) if (r.window === key && r.owner === owner) { try { fs.unlinkSync(file(cell)); } catch {} }
-        const record = { schema: 1, owner, session, pid: process.pid, workspaceName, window: key, targetPid: window.pid, updatedAt: now() };
-        for (const cell of previous) if (!readCell(cell)) fs.writeFileSync(file(cell), JSON.stringify(record), { mode: 0o600 });
+        for (const [cell, r] of claims(undefined, g)) if (r.window === key && r.owner === owner) { try { fs.unlinkSync(file(cell)); } catch {} }
+        const value = JSON.stringify(record(session, window, g));
+        for (const cell of previous) if (!readCell(cell)) fs.writeFileSync(file(cell), value, { mode: 0o600 });
       });
     },
     releaseWindow(window) {
@@ -115,13 +136,6 @@ function createLayout({ directory, workspaceName = 'Azrael', now = Date.now, ali
       const key = windowKey(window), cells = [...current].filter(([, r]) => r.window === key);
       return cells.length ? { cells: cells.map(([cell]) => cell), ...view(cells[0][1], session) } : undefined;
     },
-    summary(session, liveKeys, current = claims(liveKeys)) {
-      const held = new Map();
-      for (const [cell, r] of current) { const entry = held.get(r.window) || { cells: [], ...view(r, session) }; entry.cells.push(cell); held.set(r.window, entry); }
-      const taken = new Set(current.keys());
-      return { grid: COLUMNS + 'x' + ROWS, numbering: '1-3 top row, 4-6 bottom row', userCells: [...USER_CELLS], held: [...held.values()], freeAgentCells: [1, 2, 4, 5].filter(c => !taken.has(c)) };
-    },
-    windowKey,
   };
 }
-module.exports = { createLayout, rectangle, windowKey, USER_CELLS };
+module.exports = { createLayout, rectangle, windowKey, DEFAULT_GRID, MAX_CELLS, autoChoices, userCells };
