@@ -65,6 +65,7 @@ function createRuntime({ runtimeDirectory, directory, permissions, log, backend:
   const owner = createWindowOwner({
     backend, codexHome: codexHome || directory, workspacePath: workspacePath || path.join(directory, 'workspace'), workspaceName: workspaceName || 'Window Use MCP',
     occupancyDirectory: path.join(directory, 'occupancy'), switchedInput: input,
+    layoutGrid: () => require('./layout-settings.cjs').layoutSettings(directory).read(),
     isCancelled: () => disposed || !!scope.getStore()?.signal?.aborted,
     observationAllowed,
     approve: async (window, _thread, operation = {}) => { if(!await authorizeTarget(window,operation.permission||'control',true))throw fail('permission_denied','앱 제어가 허용되지 않았습니다.'); },

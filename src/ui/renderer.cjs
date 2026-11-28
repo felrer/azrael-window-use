@@ -128,6 +128,10 @@
     apps('화이트리스트 앱', '승인 요청 모드에서 추가 승인 없이 제어할 앱입니다. 보호된 앱은 항상 차단됩니다.', settings.allowedApps || [], false);
     apps('보호된 앱', '관찰과 제어를 항상 차단합니다.', settings.protectedApps || [], true);
     const appearance = node('section', 'card'); appearance.append(row('테마', '', select([['system', '시스템'], ['light', '라이트'], ['dark', '다크']], state.theme, theme => command('setTheme', { theme }), '테마')));
+    const grid = settings.layoutGrid || { columns: 3, rows: 2 };
+    const range = (from, to) => Array.from({ length: to - from + 1 }, (_, i) => [String(from + i), String(from + i) + '칸']);
+    appearance.append(row('창 배치 격자 가로', 'Agent가 화면을 나눠 쓰는 열 수입니다. 가장 오른쪽 열은 사용자 공간으로 남깁니다.', select(range(2, 6), String(grid.columns), columns => command('setLayoutGrid', { columns: Number(columns), rows: grid.rows }), '창 배치 격자 가로')));
+    appearance.append(row('창 배치 격자 세로', '화면을 위아래로 나누는 행 수입니다. 기본값은 가로 3칸, 세로 2칸입니다.', select(range(1, 4), String(grid.rows), rows => command('setLayoutGrid', { columns: grid.columns, rows: Number(rows) }), '창 배치 격자 세로')));
     main.append(node('h2', '', '화면'), appearance);
     const connection = state.connection || {};
     const connectionCard = node('div', 'status-card');
