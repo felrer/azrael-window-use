@@ -38,9 +38,7 @@ The read adjustment preserves bounded field retrieval and prevents a future host
 
 - Deferred focus restoration is opt-in: without `keepFocus`, or with `false`, focus returns immediately after each input. `keepFocus: true` holds the target for up to 30s.
 
-- `place_window` (with `window-layout.cjs`) moves a selected window into 3x2 grid cells of the primary work area and reserves those cells across Window Use hosts; the user cells are the user's area. The grid size and user cells come from the host through `layoutGrid` (default 3x2 with the right-most column). `list_windows` reports cell reservations and the grid. The native backend method is `place`.
-
-- `list_windows` marks unplaced app windows over work cells with `coversWorkCells`, `place_window` moves the user's frontmost window into the user priority cells automatically after placing the agent's window when it covers work cells (reported as `tidied`; windows behind it stay), and `userArea: true` moves one window there explicitly; the user priority setting is the consent.
+- Screen slots (`window-layout.cjs`): the first control action on an unplaced arrangeable window places it into a free agent cell of the grid from the host's `layoutGrid` (default 3x2, user cells the right-most column); each cell holds at most two agent windows and reservations are shared across Window Use hosts. Results carry `placement`; pointer input after a move asks for a new capture. `place_window` takes only `minWidth`/`minHeight` to request a larger slot. `list_windows` reports reservations, the grid and `cellSize`. The native backend method is `place`. User windows are never moved.
 
 - A `switched_input` request the broker rejects before sending input (`invalid_params`, `invalid_request`, `unsupported_*`) returns `invalid_request` with the broker's reason instead of a fresh-observation error. The `press` description and broker message name the concrete modifier keys (160 left Shift, 162 left Ctrl).
 

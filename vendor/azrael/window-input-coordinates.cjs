@@ -5,7 +5,7 @@ const native = require('./multi-pointer-mcp.cjs');
 const { windowError } = require('./window-control-errors.cjs');
 const reject = message => { throw windowError('invalid_request', message, { actionExecuted: false }); };
 const coordinate = desktop => ({ type:'integer', minimum:desktop?-100000:0, maximum:desktop?100000:16383 });
-const keepFocus={type:'boolean',description:'Keep the target in front after this input. true: up to 30s or release_switched_input; omitted or false: focus returns to the user window immediately. A physical key restores focus at once; a physical click keeps the user choice.'};
+const keepFocus={type:'boolean',description:'Keep the target in front after this input until release_switched_input or 30s. Set true whenever the next step depends on state that user input could disturb: a text field you just focused and will type into next, or an opened menu, dropdown, popup or tab that closes on outside input. Omitted or false: focus returns to the user window immediately. A physical key from the user returns focus to the user window at once and a physical click keeps the user choice; observe again before continuing.'};
 const points = (desktop,min=1,max=32) => ({type:'array',minItems:min,maxItems:max,items:{type:'array',minItems:2,maxItems:2,items:coordinate(desktop)}});
 function inputSchema(desktop=false) {
   const definitions=native.toolDefinitions();
