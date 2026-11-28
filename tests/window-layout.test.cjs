@@ -273,3 +273,40 @@ test('placing a window tidies other windows over work cells into the user cells 
   await assert.rejects(runtime.call('place_window', { windowId: list.candidates.find(c => c.title === 'Memo').windowId }));
   assert.deepEqual(places, []);
 });
+
+test('automatic tidy moves only the frontmost user window, never windows behind it', { skip: process.platform !== 'win32' }, async t => {
+  const root = path.resolve(__dirname, '../artifacts/verification/unit');
+  fs.mkdirSync(root, { recursive: true });
+  const directory = fs.mkdtempSync(path.join(root, 'layout-front-'));
+  const permissions = new PermissionService({ directory, selfExecutables: [fixtureExecutable('WindowUse/WindowUse.exe')] });
+  const base = { pid: process.pid, processCreated: 'abc', minimized: false, widthPx: 800, heightPx: 600, dpi: 96 };
+  const make = (hwnd, title) => ({ ...base, executable: fixtureExecutable('Apps/' + title + '.exe'), hwnd, title });
+  const memo = make('f1', 'Memo'), front = make('f2', 'Front'), behind = make('f3', 'Behind');
+  const full = { left: 0, top: 0, right: 3840, bottom: 2088 }, right = { left: 2560, top: 0, right: 3840, bottom: 2088 };
+  let order;
+  const places = [];
+  const backend = {
+    async request(method, args) {
+      if (method === 'listWindows') { const list = order.map(([w, bounds]) => ({ ...w, bounds, maximized: false, arrangeable: true })); Object.defineProperty(list, 'workArea', { value: full, enumerable: false }); return list; }
+      const window = [memo, front, behind].find(w => w.hwnd === args.window.hwnd);
+      if (method === 'status') return { window, captureGeometry: { originX: 0, originY: 0, widthPx: 800, heightPx: 600, dpi: 96 } };
+      if (method === 'place') { places.push(window.title); return { window, fitted: true }; }
+      throw new Error('Unexpected native operation: ' + method);
+    },
+    async dispose() {},
+  };
+  const runtime = createRuntime({ directory, permissions, backend });
+  t.after(async () => { try { await runtime.dispose(); } finally { permissions.dispose(); fs.rmSync(directory, { recursive: true }); } });
+  permissions.save({ mode: 'full' });
+  // Z-order: the agent's own window on top, then the user's window, then another.
+  order = [[memo, { left: 500, top: 250, right: 1300, bottom: 800 }], [front, full], [behind, full]];
+  const id = title => list.candidates.find(c => c.title === title).windowId;
+  let list = await runtime.call('list_windows', {});
+  let placed = await runtime.call('place_window', { windowId: id('Memo') });
+  assert.deepEqual([placed.tidied.map(w => w.title), places], [['Front'], ['Memo', 'Front']]);
+  // The frontmost user window already sits in the user column: nothing behind it moves.
+  places.length = 0; order = [[front, right], [memo, { left: 0, top: 0, right: 1280, bottom: 2088 }], [behind, full]];
+  list = await runtime.call('list_windows', {});
+  placed = await runtime.call('place_window', { windowId: id('Memo') });
+  assert.deepEqual([placed.tidied, places], [undefined, ['Memo']]);
+});
