@@ -25,6 +25,7 @@ fn validate_dispatch(request: &Request) -> Result<()> {
         | "inspect"
         | "restore"
         | "resize"
+        | "place"
         | "act"
         | "status"
         | "overlayShow"
@@ -107,6 +108,7 @@ mod dispatch_tests {
             "status",
             "restore",
             "resize",
+            "place",
             "act",
             "overlayShow",
             "overlayHide",

@@ -5,9 +5,10 @@ const path = require('node:path');
 const os = require('node:os');
 const tasks = require('./window-task-macros.cjs');
 const { createRegistry, createLeaseCoordinator } = require('./window-control-occupancy.cjs');
+const { createLayout, rectangle } = require('./window-layout.cjs');
 const ACTIONS = Object.freeze(['invoke', 'setValue', 'toggle', 'select', 'expand', 'collapse', 'scroll']);
-const TOOLS = Object.freeze(['context', 'capture_desktop', 'desktop_input', 'release_desktop_input', 'list_windows', 'inspect', 'press_key', 'list_task_macros', 'save_task_macro', 'run_task_macro', 'capture', 'switched_input', 'release_switched_input', 'status', 'restore_window', 'invoke', 'set_value', 'toggle', 'select', 'expand', 'collapse', 'scroll', 'resize', 'run_size_macro']);
-const OVERLAY_LABELS = Object.freeze({ capture: '화면 확인 중', inspect: '화면 요소 확인 중', invoke: '버튼 실행 중', set_value: '입력값 변경 중', toggle: '전환 중', select: '항목 선택 중', expand: '펼치는 중', collapse: '접는 중', scroll: '스크롤 중', press_key: '키 전달 중', wait_for: '결과 대기 중', assert: '결과 확인 중', resize: '창 크기 변경 중', run_size_macro: '창 크기 변경 중', run_task_macro: '매크로 실행 중' });
+const TOOLS = Object.freeze(['context', 'capture_desktop', 'desktop_input', 'release_desktop_input', 'list_windows', 'inspect', 'press_key', 'list_task_macros', 'save_task_macro', 'run_task_macro', 'capture', 'switched_input', 'release_switched_input', 'status', 'restore_window', 'invoke', 'set_value', 'toggle', 'select', 'expand', 'collapse', 'scroll', 'resize', 'run_size_macro', 'place_window']);
+const OVERLAY_LABELS = Object.freeze({ capture: '화면 확인 중', inspect: '화면 요소 확인 중', invoke: '버튼 실행 중', set_value: '입력값 변경 중', toggle: '전환 중', select: '항목 선택 중', expand: '펼치는 중', collapse: '접는 중', scroll: '스크롤 중', press_key: '키 전달 중', wait_for: '결과 대기 중', assert: '결과 확인 중', resize: '창 크기 변경 중', run_size_macro: '창 크기 변경 중', place_window: '창 배치 중', run_task_macro: '매크로 실행 중' });
 const OBSERVATION_FAILURES = new Set(['stale-element', 'stale-observation', 'unknown-element', 'uia-value-limit',
   'capture-size-changed', 'capture-timeout', 'provider-timeout', 'backend-timeout', 'native-error',
   'capture-device', 'capture-format', 'capture-encode', 'capture-clock', 'capture-size',
@@ -62,6 +63,8 @@ function createWindowOwner({ backend, authorize, approve, requestPermission, con
   const allBindings = () => [...new Set([...bindings.values(),...scopedBindings.values()])];
   const hasBinding = (thread,b) => b.thread===thread && (bindings.get(thread)===b || scopedBindings.get(b.targetId)===b);
   const leases = createLeaseCoordinator({directory:path.join(occupancyDirectory || path.join(codexHome,'azrael','window-use','occupancy'),'claims'),now,workspaceName});
+  const layout = createLayout({directory:path.join(occupancyDirectory || path.join(codexHome,'azrael','window-use','occupancy'),'layout'),now,workspaceName});
+  const liveKeysOf = raw => Array.isArray(raw) ? new Set(raw.map(w => layout.windowKey(w))) : undefined;
   const activeLeases = new Map(), sessionCleanups = new Map();
   async function withLease(thread,identity,control,check,fn) {
     const deadline=Date.now()+leaseWaitMs;
@@ -177,7 +180,7 @@ function createWindowOwner({ backend, authorize, approve, requestPermission, con
   }
   async function request(b, thread, generation, method, params = {}) {
     await guard(b, thread, generation);
-    if(['act','resize','restore'].includes(method) && !await authorize({...b.identity},thread,{permission:'control',operation:method})) fail('Application authorization revoked');
+    if(['act','resize','restore','place'].includes(method) && !await authorize({...b.identity},thread,{permission:'control',operation:method})) fail('Application authorization revoked');
     let result;
     try { result = await backend.request(method, { ...params, window: { ...b.identity } }); }
     catch (error) {
@@ -191,7 +194,7 @@ function createWindowOwner({ backend, authorize, approve, requestPermission, con
         !['cancelled','permission_denied'].includes(error.code);
       const resizeRejected = method === 'resize' && error.mutationOutcome !== 'unknown' &&
         ((error.nativeCode === 'not-resizable' && error.code === 'unsupported_action') || (error.nativeCode === 'resize-bounds' && error.code === 'invalid_request'));
-      if (['act','resize','restore'].includes(method) && !minimized && !inputRejected && !['unsupported_action','state_changed','invalid_request'].includes(error.code)) error.mutationOutcome = 'unknown';
+      if (['act','resize','restore','place'].includes(method) && !minimized && !inputRejected && !['unsupported_action','state_changed','invalid_request'].includes(error.code)) error.mutationOutcome = 'unknown';
       if (current) {
         b.observation = null;
         if (!minimized && !b.userStopped && b.state !== 'paused' && (observationFailed || inputRejected || resizeRejected)) {
@@ -206,7 +209,7 @@ function createWindowOwner({ backend, authorize, approve, requestPermission, con
       if (minimized && current) throw minimizedError(b, error);
       throw error;
     }
-    try { await guard(b, thread, generation); } catch (error) { if (['act','resize','restore'].includes(method)) error.mutationOutcome = 'unknown'; throw error; }
+    try { await guard(b, thread, generation); } catch (error) { if (['act','resize','restore','place'].includes(method)) error.mutationOutcome = 'unknown'; throw error; }
     let w; try {w = descriptor(result?.window || result);} catch(e) {pause(b,'error');b.generation++;occupancy.publish();throw e;}
     if (!same(b.identity, w)) { pause(b, 'error'); b.generation++; occupancy.publish(); fail('Selected window identity changed'); }
     if (b.observation && (b.window.widthPx !== w.widthPx || b.window.heightPx !== w.heightPx || b.window.dpi !== w.dpi)) b.observation = null;
@@ -298,7 +301,8 @@ function createWindowOwner({ backend, authorize, approve, requestPermission, con
         const previous=candidates.get(thread); const raw = await backend.request('listWindows',{}); if(!Array.isArray(raw)) fail('Invalid window list');
         if((selections.get(thread) || 0) !== selection) fail('Operation cancelled');
         const entries = new Map(raw.map(w => {w=descriptor(w);const existing=[...(previous || [])].find(([,old])=>same(old,w)) || allBindings().filter(b=>b.thread===thread&&same(b.identity,w)).map(b=>[b.targetId,b.identity])[0];return [existing?.[0] || crypto.randomUUID(),w];})); candidates.set(thread,entries);for(const b of allBindings().filter(b=>b.thread===thread&&!entries.has(b.targetId))){b.generation++;b.observation=null;scopedBindings.delete(b.targetId);if(bindings.get(thread)===b)bindings.delete(thread);}
-        return {candidates:[...entries].map(([windowId,w]) => ({windowId,appName:(process.platform === 'win32' ? path.win32 : path).basename(w.executable),title:observationAllowed&&!observationAllowed(w,thread)?'':w.title,minimized:w.minimized,occupancy:occupancyOf(w,thread)}))};
+        const liveKeys=liveKeysOf(raw),cells=layout.claims(liveKeys);
+        return {candidates:[...entries].map(([windowId,w]) => {const placed=layout.cellsOf(w,thread,cells);return {windowId,appName:(process.platform === 'win32' ? path.win32 : path).basename(w.executable),title:observationAllowed&&!observationAllowed(w,thread)?'':w.title,minimized:w.minimized,occupancy:occupancyOf(w,thread),...(placed?{layout:placed}:{})};}),layout:layout.summary(thread,liveKeys,cells)};
       }
 
     });
@@ -349,7 +353,7 @@ function createWindowOwner({ backend, authorize, approve, requestPermission, con
     clear: thread => { cancelSelection(thread);candidates.delete(thread); invalidateDesktop(thread);releaseDesktopQuietly(thread);desktops.delete(thread);releaseQuietly(thread); const b = bindings.get(thread); if (b) { hideOverlay(b, b.generation); b.generation++; } bindings.delete(thread); for(const b of allBindings().filter(b=>b.thread===thread)){b.generation++;b.observation=null;scopedBindings.delete(b.targetId);} userStoppedTargets.delete(thread); occupancy.publish(); },
     invalidateObservation: thread => { invalidateDesktop(thread);releaseDesktopQuietly(thread);releaseQuietly(thread); const b = bindings.get(thread); if (b) { hideOverlay(b, b.generation); b.generation++; b.observation = null; } for(const b of allBindings().filter(b=>b.thread===thread)){b.generation++;b.observation=null;} return b?view(b):undefined; },
     peek: (thread,windowId) => { const b = windowId===undefined?bindings.get(thread):scopedBindings.get(windowId); return b?.thread===thread ? view(b) : undefined; },
-    dispose: () => { disposed = true; const closingThreads=new Set([...desktops.keys(),...allBindings().map(b=>b.thread),...sessionCleanups.keys()]);for(const thread of desktops.keys()) {invalidateDesktop(thread,true);releaseDesktopQuietly(thread);}desktops.clear();overlaySubscription?.dispose(); for (const b of allBindings()) { releaseQuietly(b.thread); hideOverlay(b, b.generation); b.generation++; } const closing=Promise.all([...closingThreads].map(releaseOwnedSession));bindings.clear(); scopedBindings.clear(); userStoppedTargets.clear(); candidates.clear(); selections.clear(); occupancy.dispose(); return closing.then(()=>{leases.dispose();return Promise.all([...switchedReleases.values(),...desktopReleases]);}); },
+    dispose: () => { disposed = true; const closingThreads=new Set([...desktops.keys(),...allBindings().map(b=>b.thread),...sessionCleanups.keys()]);for(const thread of desktops.keys()) {invalidateDesktop(thread,true);releaseDesktopQuietly(thread);}desktops.clear();overlaySubscription?.dispose(); for (const b of allBindings()) { releaseQuietly(b.thread); hideOverlay(b, b.generation); b.generation++; } const closing=Promise.all([...closingThreads].map(releaseOwnedSession));bindings.clear(); scopedBindings.clear(); userStoppedTargets.clear(); candidates.clear(); selections.clear(); occupancy.dispose(); layout.releaseSession(); return closing.then(()=>{leases.dispose();return Promise.all([...switchedReleases.values(),...desktopReleases]);}); },
     withWindowLease: (thread,identity,fn) => withLease(thread,identity,true,()=>{checkCancelled(thread);if(desktopState(thread).stopped)fail('User stop requires explicit resume');},()=>fn()),
     getMacros: () => serial(() => locked(readMacros)),
     saveMacro: entry => { const checked = macro(entry); return serial(() => locked(async () => { const entries = await readMacros(); const next = entries.filter(m => m.id !== checked.id).concat(checked); if (next.length > 100) fail('Too many macros'); await writeMacros(next); return checked; })); },
@@ -400,6 +404,7 @@ function createWindowOwner({ backend, authorize, approve, requestPermission, con
         if (tool === 'run_task_macro') {allowed.push('definition','macroId','parameters');if(Boolean(args?.definition) === Boolean(args?.macroId)) fail('Provide definition or macroId');if(args?.definition) args = {...args,definition:tasks.definition(args.definition)};if(args?.macroId) str(args.macroId,128);if(args?.parameters !== undefined && !plain(args.parameters)) fail('Invalid task parameters');args = {...args,parameters:{...(args.parameters || {})}};}
         if (tool === 'resize') { allowed.push('widthDip', 'heightDip'); required.push('widthDip', 'heightDip'); }
         if (tool === 'run_size_macro') { allowed.push('macroId'); required.push('macroId'); }
+        if (tool === 'place_window') { allowed.push('cells'); if (Object.hasOwn(args, 'cells')) { rectangle(args.cells); args = { ...args, cells: [...args.cells] }; } }
         keys(args, allowed, required); if (Object.hasOwn(args, 'windowId')) str(args.windowId);
         if (ACTIONS.includes(action) || action === 'pressKey') {
           str(args.observationId); str(args.elementId);
@@ -484,6 +489,18 @@ function createWindowOwner({ backend, authorize, approve, requestPermission, con
           try {await request(b, thread, generation, 'act', { observationId: args.observationId, elementId: args.elementId, action, ...(action === 'pressKey' ? {value:args.key} : Object.hasOwn(args, 'value') ? { value: args.value } : {}) });}
           finally {try{await finishVisual?.();}catch(error){onOverlayError(thread,error);}}
           b.used = true; return { ...view(b), observationRequired: true, ...(action === 'pressKey' ? {delivery:'windowMessage',verified:false} : {}) };
+        }
+        if (tool === 'place_window') {
+          if (process.platform !== 'win32') throw windowError('unsupported_action', 'Window placement is available on Windows only', { actionExecuted: false });
+          const liveKeys = liveKeysOf(await backend.request('listWindows', {}));
+          await guard(b, thread, generation);
+          if (Array.isArray(args.cells) && !args.cells.length) { layout.releaseWindow(b.identity); return { ...view(b), cells: [], layout: layout.summary(thread, liveKeys) }; }
+          const { cells, previous } = layout.reserve({ session: thread, window: b.identity, cells: args.cells, liveKeys });
+          let placed;
+          try { placed = await request(b, thread, generation, 'place', rectangle(cells)); }
+          catch (error) { if (error.mutationOutcome !== 'unknown') layout.restore({ session: thread, window: b.identity, previous }); throw error; }
+          b.observation = null; b.used = true;
+          return { ...view(b), cells, fitted: placed?.fitted === true, observationRequired: true, layout: layout.summary(thread, liveKeys) };
         }
         b.observation = null;
         const steps = tool === 'resize' ? [{ widthDip: args.widthDip, heightDip: args.heightDip }] : await locked(async () => { const entry = (await readMacros()).find(m => m.id === args.macroId); if (!entry) fail('Unknown macro'); return entry.steps; });

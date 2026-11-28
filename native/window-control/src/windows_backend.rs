@@ -84,7 +84,7 @@ impl Backend {
             .map(protocol::params)
             .transpose()?;
         self.watcher.barrier()?;
-        if matches!(method, "act" | "restore" | "resize") {
+        if matches!(method, "act" | "restore" | "resize" | "place") {
             if let Some(window) = selected.as_ref() { crate::overlay::guard(window)?; }
         }
         let result = match method {
@@ -127,6 +127,13 @@ impl Backend {
                 let height = protocol::dip_to_px(p.height_dip, current.dpi)?;
                 self.observation = None;
                 guarded(&p.window, |hwnd| resize(hwnd, width, height, current.dpi))
+            }
+            "place" => {
+                let p: protocol::Place = protocol::params(params)?;
+                p.validate()?;
+                verify(&p.window)?;
+                self.observation = None;
+                guarded(&p.window, |hwnd| place(hwnd, &p))
             }
             "act" => {
                 let p: protocol::Act = protocol::params(params)?;
@@ -863,6 +870,85 @@ fn resize(hwnd: HWND, width: i32, height: i32, dpi: u32) -> Result<Value> {
         Ok(
             json!({ "window": actual, "widthPx": actual.width_px, "heightPx": actual.height_px, "widthDip": actual.width_px as f64 * 96.0 / actual.dpi as f64, "heightDip": actual.height_px as f64 * 96.0 / actual.dpi as f64 }),
         )
+    }
+}
+
+/// Splits the work area into equal cells; the last cell absorbs rounding.
+fn grid_rect(area: &RECT, columns: u32, rows: u32, column: u32, row: u32, column_span: u32, row_span: u32) -> RECT {
+    let width = (area.right - area.left) as i64;
+    let height = (area.bottom - area.top) as i64;
+    let x = |c: u32| area.left + (width * c as i64 / columns as i64) as i32;
+    let y = |r: u32| area.top + (height * r as i64 / rows as i64) as i32;
+    RECT { left: x(column), top: y(row), right: x(column + column_span), bottom: y(row + row_span) }
+}
+fn visible_bounds(hwnd: HWND) -> Result<RECT> {
+    unsafe {
+        let mut bounds = RECT::default();
+        if DwmGetWindowAttribute(hwnd, DWMWA_EXTENDED_FRAME_BOUNDS, &mut bounds as *mut _ as *mut std::ffi::c_void, size_of::<RECT>() as u32).is_err() || bounds.right <= bounds.left {
+            GetWindowRect(hwnd, &mut bounds)?;
+        }
+        Ok(bounds)
+    }
+}
+/// Moves the window so its visible frame fills one grid rectangle of the
+/// primary monitor work area. Never activates the window or changes Z-order.
+/// A maximized window is restored first. An app minimum size larger than the
+/// cell is reported as fitted:false instead of failing.
+fn place(hwnd: HWND, p: &protocol::Place) -> Result<Value> {
+    unsafe {
+        if IsIconic(hwnd).as_bool() {
+            return Err(Error::new("window-minimized", "Window must be restored before placement"));
+        }
+        let mut monitor = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+        GetMonitorInfoW(MonitorFromPoint(POINT { x: 0, y: 0 }, MONITOR_DEFAULTTOPRIMARY), &mut monitor).ok()?;
+        let area = monitor.rcWork;
+        let target = grid_rect(&area, p.columns, p.rows, p.column, p.row, p.column_span, p.row_span);
+        if IsZoomed(hwnd).as_bool() {
+            ShowWindowAsync(hwnd, SW_SHOWNOACTIVATE).ok()?;
+            let deadline = Instant::now() + Duration::from_secs(2);
+            while IsZoomed(hwnd).as_bool() && Instant::now() < deadline { std::thread::sleep(Duration::from_millis(10)); }
+            if IsZoomed(hwnd).as_bool() {
+                return Err(Error::new("place-rejected", "Window remained maximized").uncertain());
+            }
+        }
+        // The outer rect includes invisible resize borders; offset by them so
+        // the visible frame lands exactly on the cell.
+        let mut outer = RECT::default();
+        GetWindowRect(hwnd, &mut outer)?;
+        let visible = visible_bounds(hwnd)?;
+        let (left, top) = (visible.left - outer.left, visible.top - outer.top);
+        let (right, bottom) = (outer.right - visible.right, outer.bottom - visible.bottom);
+        SetWindowPos(
+            hwnd,
+            None,
+            target.left - left,
+            target.top - top,
+            (target.right - target.left) + left + right,
+            (target.bottom - target.top) + top + bottom,
+            SWP_NOACTIVATE | SWP_NOZORDER | SWP_NOOWNERZORDER,
+        )?;
+        let actual = describe(hwnd).map_err(Error::uncertain)?;
+        let after = visible_bounds(hwnd).map_err(Error::uncertain)?;
+        let near = |a: i32, b: i32| (a - b).abs() <= 2;
+        let fitted = near(after.left, target.left) && near(after.top, target.top) && near(after.right, target.right) && near(after.bottom, target.bottom);
+        let rect = |r: &RECT| json!({ "left": r.left, "top": r.top, "width": r.right - r.left, "height": r.bottom - r.top });
+        Ok(json!({ "window": actual, "fitted": fitted, "bounds": rect(&after), "target": rect(&target), "workArea": rect(&area) }))
+    }
+}
+
+#[cfg(test)]
+mod place_tests {
+    use super::*;
+    #[test]
+    fn grid_cells_tile_the_work_area() {
+        let area = RECT { left: 0, top: 0, right: 2560, bottom: 1392 };
+        let left = grid_rect(&area, 3, 2, 0, 0, 1, 2);
+        assert_eq!((left.left, left.top, left.right, left.bottom), (0, 0, 853, 1392));
+        let right = grid_rect(&area, 3, 2, 2, 1, 1, 1);
+        assert_eq!((right.left, right.top, right.right, right.bottom), (1706, 696, 2560, 1392));
+        let offset = RECT { left: 100, top: 40, right: 1300, bottom: 840 };
+        let middle = grid_rect(&offset, 3, 2, 1, 0, 2, 1);
+        assert_eq!((middle.left, middle.top, middle.right, middle.bottom), (500, 40, 1300, 440));
     }
 }
 
