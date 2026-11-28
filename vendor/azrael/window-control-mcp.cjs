@@ -172,7 +172,12 @@ function callResult(result) {
   if(typeof result.prepared==='boolean') text.prepared=result.prepared;
   if(typeof result.appsAuthorized==='boolean') text.appsAuthorized=result.appsAuthorized;
   if(Array.isArray(result.appResults)) text.appResults=result.appResults.slice(0,8).map(r=>({index:r.index,authorized:r.authorized,...(typeof r.code==='string'&&/^[a-z_]{1,64}$/.test(r.code)?{code:r.code}:{})}));
-  if(Array.isArray(result.candidates)) text.candidates = result.candidates.map(c => ({windowId:c.windowId,appName:c.appName,title:c.title,minimized:c.minimized,...(c.occupancy ? {occupancy:occupancy(c.occupancy)} : {})}));
+  const cellList = value => Array.isArray(value) ? value.filter(c => Number.isInteger(c) && c >= 1 && c <= 6).slice(0, 6) : [];
+  const holder = h => ({cells:cellList(h?.cells),workspaceName:typeof h?.workspaceName==='string'?h.workspaceName.slice(0,128):'Azrael',isCurrentSession:h?.isCurrentSession===true});
+  if(Array.isArray(result.candidates)) text.candidates = result.candidates.map(c => ({windowId:c.windowId,appName:c.appName,title:c.title,minimized:c.minimized,...(c.occupancy ? {occupancy:occupancy(c.occupancy)} : {}),...(c.layout ? {layout:holder(c.layout)} : {})}));
+  if(result.layout && typeof result.layout === 'object') text.layout = {grid:'3x2',numbering:'1-3 top row, 4-6 bottom row',userCells:[3,6],held:Array.isArray(result.layout.held)?result.layout.held.slice(0,6).map(holder):[],freeAgentCells:cellList(result.layout.freeAgentCells)};
+  if(Array.isArray(result.cells)) text.cells = cellList(result.cells);
+  if(typeof result.fitted === 'boolean') text.fitted = result.fitted;
   if(Array.isArray(result.macros)) text.macros = result.schema === 1 ? result.macros.map(m => require('./window-task-macros.cjs').definition(m,true)) : result.macros.map(m => ({id:m.id,name:m.name,steps:m.steps.map(s => ({widthDip:s.widthDip,heightDip:s.heightDip}))}));
   for(const key of ['schema','revision','runId','status','macroId','error']) if(Object.hasOwn(result,key)) text[key] = result[key];
   if(result.definition) text.definition = require('./window-task-macros.cjs').definition(result.definition,true);

@@ -1,6 +1,6 @@
 [package]
 name = "azrael-window-use"
-version = "0.2.17"
+version = "0.2.18"
 description = "Azrael Window Use native desktop shell"
 edition = "2021"
 rust-version = "1.85"
