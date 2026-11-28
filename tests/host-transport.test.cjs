@@ -3,8 +3,8 @@ const test=require('node:test'),assert=require('node:assert/strict');
 const {PassThrough}=require('node:stream');
 const fs=require('node:fs/promises'),path=require('node:path'),os=require('node:os'),crypto=require('node:crypto');
 const {createHostTransport}=require('../src/host-transport.cjs');
-const {verifyDependencies}=require('../src/dependency-integrity.cjs');
-const {createCandidate}=require('../src/service-candidate.cjs');
+const {verifyDependencies,verifyDependenciesAsync}=require('../src/dependency-integrity.cjs');
+const {createCandidate,createCandidateAsync}=require('../src/service-candidate.cjs');
 test('private host boundary validates views, exact envelopes, native replies and EOF',async()=>{
  const input=new PassThrough(),output=new PassThrough(),messages=[];output.on('data',d=>messages.push(...d.toString().trim().split('\n').map(JSON.parse)));let disconnected=0,calls=0;
  const host=createHostTransport({input,output,receive:async()=>{calls++;return {ok:true};},onDisconnect:()=>disconnected++});
@@ -17,9 +17,9 @@ test('private host boundary validates views, exact envelopes, native replies and
 });
 test('dependency closure rejects changed, missing, additional, escaped and duplicate files',async()=>{
  const root=await fs.mkdtemp(path.join(os.tmpdir(),'window-use-integrity-'));try{
- await fs.mkdir(path.join(root,'node_modules'));await fs.writeFile(path.join(root,'node_modules/a.js'),'a');const entry={path:'a.js',bytes:1,sha256:crypto.createHash('sha256').update('a').digest('hex')};const write=files=>fs.writeFile(path.join(root,'dependencies.sha256.json'),JSON.stringify({schema:1,files}));await write([entry]);verifyDependencies(root);
+ await fs.mkdir(path.join(root,'node_modules'));await fs.writeFile(path.join(root,'node_modules/a.js'),'a');const entry={path:'a.js',bytes:1,sha256:crypto.createHash('sha256').update('a').digest('hex')};const write=files=>fs.writeFile(path.join(root,'dependencies.sha256.json'),JSON.stringify({schema:1,files}));await write([entry]);verifyDependencies(root);assert.equal(await verifyDependenciesAsync(root),path.join(root,'dependencies.sha256.json'));
  await fs.writeFile(path.join(root,'node_modules/b.js'),'b');assert.throws(()=>verifyDependencies(root),/Unlisted/);await fs.unlink(path.join(root,'node_modules/b.js'));
- await fs.writeFile(path.join(root,'node_modules/a.js'),'b');assert.throws(()=>verifyDependencies(root),/changed/);await fs.writeFile(path.join(root,'node_modules/a.js'),'a');
+ await fs.writeFile(path.join(root,'node_modules/a.js'),'b');assert.throws(()=>verifyDependencies(root),/changed/);await assert.rejects(verifyDependenciesAsync(root),/changed/);await fs.writeFile(path.join(root,'node_modules/a.js'),'a');
  await write([entry,entry]);assert.throws(()=>verifyDependencies(root),/identity/);await write([{...entry,path:'../a.js'}]);assert.throws(()=>verifyDependencies(root),/identity/);
  await write([entry]);await fs.unlink(path.join(root,'node_modules/a.js'));assert.throws(()=>verifyDependencies(root),/Missing/);
  }finally{await fs.rm(root,{recursive:true});}
@@ -27,7 +27,7 @@ test('dependency closure rejects changed, missing, additional, escaped and dupli
 test('candidate binds Rust executable, Node runtime and complete source inventory',async()=>{
  const root=await fs.mkdtemp(path.join(os.tmpdir(),'window-use-candidate-'));try{for(const d of ['src','vendor','runtime'])await fs.mkdir(path.join(root,d));await fs.writeFile(path.join(root,'package.json'),'{"version":"1.0.0"}');for(const f of ['src/main.cjs','vendor/engine.cjs','runtime/engine','host','node'])await fs.writeFile(path.join(root,f),f);
  assert.throws(()=>createCandidate({packaged:true,appRoot:root,executable:path.join(root,'host'),node:path.join(root,'node')}),/ENOENT/);
- const options={appRoot:root,executable:path.join(root,'host'),node:path.join(root,'node'),runtimeDirectory:path.join(root,'runtime'),platform:'linux'};const candidate=createCandidate(options);assert.deepEqual(candidate.args,['--shared-service','--runtime-directory',options.runtimeDirectory]);assert(candidate.files.some(f=>f.path===options.node));assert(candidate.files.some(f=>f.path===path.join(root,'src/main.cjs')));await fs.writeFile(options.node,'changed');assert.notEqual(createCandidate(options).id,candidate.id);
+ const options={appRoot:root,executable:path.join(root,'host'),node:path.join(root,'node'),runtimeDirectory:path.join(root,'runtime'),platform:'linux'};const candidate=createCandidate(options);assert.deepEqual(await createCandidateAsync(options),candidate);await assert.rejects(createCandidateAsync({packaged:true,appRoot:root,executable:path.join(root,'host'),node:path.join(root,'node')}),/ENOENT/);assert.deepEqual(candidate.args,['--shared-service','--runtime-directory',options.runtimeDirectory]);assert(candidate.files.some(f=>f.path===options.node));assert(candidate.files.some(f=>f.path===path.join(root,'src/main.cjs')));await fs.writeFile(options.node,'changed');assert.notEqual(createCandidate(options).id,candidate.id);
  }finally{await fs.rm(root,{recursive:true});}
 });
 test('Tauri worker action checks preserve settings and approval authority without native input',async()=>{
@@ -67,4 +67,10 @@ test((testHost?'compiled Rust host':'plain Node')+' --mcp uses SDK stdio exclusi
  const initialized=await request(1,'initialize',{protocolVersion:'2025-03-26',capabilities:{},clientInfo:{name:'fixture',version:'1'}});t.diagnostic('MCP initialize completed in '+(Date.now()-initializeStarted)+'ms; host='+(testHost||'plain Node'));assert.equal(initialized.result.serverInfo.name,'az_window_use');assert.equal(initialized.result.serverInfo.version,require('../package.json').version);child.stdin.write(JSON.stringify({jsonrpc:'2.0',method:'notifications/initialized'})+'\n');const tools=await request(2,'tools/list',{});assert(tools.result.tools.length>0);
  const exited=new Promise((resolve,reject)=>{const timer=setTimeout(()=>reject(Error('MCP EOF did not close '+stderr)),10000);child.once('exit',code=>{clearTimeout(timer);resolve(code);});});child.stdin.end();assert.equal(await exited,0,stderr);
  }finally{if(child&&child.exitCode===null){const ended=new Promise(resolve=>child.once('exit',resolve));child.kill();await ended;}await service?.close();await fs.rm(root,{recursive:true});}
+});
+test('adapter configuration can skip the desktop identity lookup',()=>{
+ const {configuration}=require('../src/host-config.cjs');
+ const root=path.join(os.tmpdir(),'window-use-config');
+ const config=configuration([],{AZ_WINDOW_USE_HOST_EXECUTABLE:path.join(root,'host'),AZ_WINDOW_USE_NODE:process.execPath},{deferShared:true});
+ assert.equal(config.sharedDirectory,undefined);assert.equal(config.version,require('../package.json').version);
 });

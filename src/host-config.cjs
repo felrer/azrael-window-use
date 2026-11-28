@@ -1,7 +1,10 @@
 'use strict';
 const path=require('node:path');
 const os=require('node:os');
-function configuration(argv=process.argv.slice(2),env=process.env) {
+// deferShared skips the Windows desktop identity lookup (a PowerShell run) so
+// the MCP adapter can answer initialize first; it calls configuration() again
+// after registry.loadWindowsIdentity() has filled the cache.
+function configuration(argv=process.argv.slice(2),env=process.env,{deferShared=false}={}) {
   const packaged=env.AZ_WINDOW_USE_PACKAGED==='1';
   const absolute=(value,name)=>{if(!value||!path.isAbsolute(value))throw Error('Absolute '+name+' required');return value;};
   const option=name=>{const index=argv.indexOf(name);return index<0?undefined:absolute(argv[index+1],name);};
@@ -17,6 +20,8 @@ function configuration(argv=process.argv.slice(2),env=process.env) {
   const directory=explicitProfile||path.join(appData,'Azrael Window Use MCP');
   const args=['--shared-service',...(!packaged?['--runtime-directory',runtimeDirectory]:[]),...(explicitProfile?['--user-data-dir',directory]:[])];
   const registry = require('./service-registry.cjs');
+  const version=require(path.join(appRoot,'package.json')).version;
+  if(deferShared)return {packaged,resources,appRoot,executable,node,runtimeDirectory,directory,args,version};
   const profileDirectory = explicitProfile ? path.join(directory,'shared') : undefined;
   const packagedWindows = packaged && process.platform === 'win32';
   const sharedDirectory = packagedWindows ? profileDirectory || registry.defaultDirectory()
@@ -25,6 +30,6 @@ function configuration(argv=process.argv.slice(2),env=process.env) {
       registry.addressFor(env.AZ_WINDOW_USE_SHARED_DIRECTORY) !== registry.addressFor(sharedDirectory)) {
     throw registry.error('invalid_registry', 'Window Use launch directory does not match this Windows desktop');
   }
-  return {packaged,resources,appRoot,executable,node,runtimeDirectory,directory,args,sharedDirectory,version:require(path.join(appRoot,'package.json')).version};
+  return {packaged,resources,appRoot,executable,node,runtimeDirectory,directory,args,sharedDirectory,version};
 }
 module.exports={configuration};
