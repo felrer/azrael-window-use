@@ -231,3 +231,45 @@ test('list_windows flags user windows over work cells and userArea tidies them i
   layoutSettings(directory).saveUserCells([]);
   await assert.rejects(runtime.call('place_window', { windowId: byTitle('Report').windowId, userArea: true }), err => err.code === 'invalid_request' && /No user priority cells/.test(err.message));
 });
+
+test('placing a window tidies other windows over work cells into the user cells automatically', { skip: process.platform !== 'win32' }, async t => {
+  const root = path.resolve(__dirname, '../artifacts/verification/unit');
+  fs.mkdirSync(root, { recursive: true });
+  const directory = fs.mkdtempSync(path.join(root, 'layout-auto-tidy-'));
+  const permissions = new PermissionService({ directory, selfExecutables: [fixtureExecutable('WindowUse/WindowUse.exe')] });
+  const base = { pid: process.pid, processCreated: 'abc', minimized: false, widthPx: 800, heightPx: 600, dpi: 96 };
+  const report = { ...base, executable: fixtureExecutable('Apps/Report.exe'), hwnd: 'c', title: 'Report' };
+  const memo = { ...base, executable: fixtureExecutable('Apps/Memo.exe'), hwnd: 'd', title: 'Memo' };
+  const hidden = { ...base, executable: fixtureExecutable('Apps/Hidden.exe'), hwnd: 'e', title: 'Hidden', minimized: true };
+  const full = { left: 0, top: 0, right: 3840, bottom: 2088 };
+  const places = [];
+  const backend = {
+    async request(method, args) {
+      if (method === 'listWindows') {
+        const list = [{ ...report, bounds: full, maximized: true, arrangeable: true }, { ...memo, bounds: { left: 500, top: 250, right: 1300, bottom: 800 }, maximized: false, arrangeable: true }, { ...hidden, bounds: full, maximized: false, arrangeable: true }];
+        Object.defineProperty(list, 'workArea', { value: full, enumerable: false });
+        return list;
+      }
+      const window = [report, memo, hidden].find(w => w.hwnd === args.window.hwnd);
+      if (method === 'status') return { window, captureGeometry: { originX: 0, originY: 0, widthPx: 800, heightPx: 600, dpi: 96 } };
+      if (method === 'place') { places.push({ title: window.title, column: args.column, columnSpan: args.columnSpan, rowSpan: args.rowSpan }); return { window, fitted: true }; }
+      throw new Error('Unexpected native operation: ' + method);
+    },
+    async dispose() {},
+  };
+  const runtime = createRuntime({ directory, permissions, backend });
+  t.after(async () => { try { await runtime.dispose(); } finally { permissions.dispose(); fs.rmSync(directory, { recursive: true }); } });
+  permissions.save({ mode: 'full' });
+  const list = await runtime.call('list_windows', {});
+  const placed = await runtime.call('place_window', { windowId: list.candidates.find(c => c.title === 'Memo').windowId });
+  assert.deepEqual(placed.cells, [1, 4]);
+  // The maximized report moved to the user column; the minimized window and
+  // the agent's own window were not tidied.
+  assert.deepEqual(placed.tidied.map(w => [w.title, w.cells]), [['Report', [3, 6]]]);
+  assert.deepEqual(places, [{ title: 'Memo', column: 0, columnSpan: 1, rowSpan: 2 }, { title: 'Report', column: 2, columnSpan: 1, rowSpan: 2 }]);
+  // Observe-only mode allows no control, so nothing is tidied.
+  permissions.save({ mode: 'observe' });
+  places.length = 0;
+  await assert.rejects(runtime.call('place_window', { windowId: list.candidates.find(c => c.title === 'Memo').windowId }));
+  assert.deepEqual(places, []);
+});
