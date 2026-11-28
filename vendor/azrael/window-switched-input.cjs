@@ -214,6 +214,13 @@ function createSwitchedInputProvider(declaration, { stateDirectory, createNative
               try { onDiagnostic(details.brokerDiagnostic); } catch { /* Logging cannot change input outcome. */ }
             }
             const uncertain = details?.actionExecuted !== false || partial.recovery?.uncertainDelivery === true;
+            const code = typeof details?.code === 'string' ? details.code : '';
+            if (!uncertain && /^(invalid_params|invalid_request|unsupported_[a-z_]+)$/.test(code)) {
+              const reason = typeof details?.message === 'string' ? details.message.replace(/[\x00-\x1f]/g, ' ').slice(0, 240) : 'unsupported input';
+              throw windowError('invalid_request', 'Switched input rejected the request before sending any input: ' + reason, {
+                nativeCode: code, actionExecuted: false, switchedInputDetails: partial, brokerDiagnostic: details?.brokerDiagnostic,
+              });
+            }
             throw windowError('state_changed', 'Switched input requires a fresh observation before another operation', {
               nativeCode: typeof details?.code === 'string' && /^[A-Za-z0-9_-]{1,96}$/.test(details.code) ? details.code : 'broker_error',
               ...(typeof details?.actionExecuted === 'boolean' ? { actionExecuted: details.actionExecuted } : {}),

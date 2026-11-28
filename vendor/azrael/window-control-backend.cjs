@@ -109,8 +109,8 @@ function createBackend(runtime, { spawnChild = spawn, verify = verifyRuntime, ti
           }
           else if (p.method === 'listWindows') {
             const result = message.result;
-            if (!result || typeof result !== 'object' || Array.isArray(result) || Object.keys(result).length !== 1 || !Object.hasOwn(result, 'windows') || !Array.isArray(result.windows)) p.reject(transportError('connection_error', 'Invalid native listWindows result envelope'));
-            else p.resolve(result.windows);
+            if (!result || typeof result !== 'object' || Array.isArray(result) || Object.keys(result).some(key => !['windows', 'workArea'].includes(key)) || !Object.hasOwn(result, 'windows') || !Array.isArray(result.windows)) p.reject(transportError('connection_error', 'Invalid native listWindows result envelope'));
+            else { if (result.workArea) Object.defineProperty(result.windows, 'workArea', { value: result.workArea, enumerable: false }); p.resolve(result.windows); }
           } else p.resolve(message.result);
         }
       });

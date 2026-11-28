@@ -43,6 +43,34 @@ function rectangle(cells, g = DEFAULT_GRID) {
   if (columnSpan * rowSpan !== cells.length) throw windowError('invalid_request', 'cells must form one filled rectangle of the ' + gridName(g) + ' grid (' + numbering(g) + ')');
   return { columns: g.columns, rows: g.rows, column, row, columnSpan, rowSpan };
 }
+// Pixel rectangle of one cell, matching the native grid split.
+function cellRect(area, g, cell) {
+  const column = (cell - 1) % g.columns, row = Math.floor((cell - 1) / g.columns);
+  const width = area.right - area.left, height = area.bottom - area.top;
+  const x = c => area.left + Math.floor(width * c / g.columns), y = r => area.top + Math.floor(height * r / g.rows);
+  return { left: x(column), top: y(row), right: x(column + 1), bottom: y(row + 1) };
+}
+// Work cells that a window's visible frame covers by at least a quarter.
+function coveredCells(bounds, area, g) {
+  if (!bounds || !area || ![bounds.left, bounds.top, bounds.right, bounds.bottom, area.left, area.top, area.right, area.bottom].every(Number.isFinite)) return [];
+  return agentCells(g).filter(cell => {
+    const r = cellRect(area, g, cell);
+    const overlap = Math.max(0, Math.min(r.right, bounds.right) - Math.max(r.left, bounds.left)) * Math.max(0, Math.min(r.bottom, bounds.bottom) - Math.max(r.top, bounds.top));
+    return overlap >= 0.25 * (r.right - r.left) * (r.bottom - r.top);
+  });
+}
+// The largest filled rectangle inside the user priority cells (top-left first
+// on ties), or [] when no user cells are set.
+function userRectangle(g) {
+  const user = new Set(userCells(g)); let best = [];
+  for (let row = 0; row < g.rows; row++) for (let column = 0; column < g.columns; column++)
+    for (let height = 1; row + height <= g.rows; height++) for (let width = 1; column + width <= g.columns; width++) {
+      const cells = [];
+      for (let r = row; r < row + height; r++) for (let c = column; c < column + width; c++) cells.push(cellAt(g, c, r));
+      if (cells.length > best.length && cells.every(cell => user.has(cell))) best = cells;
+    }
+  return best.sort((a, b) => a - b);
+}
 const describe = s => 'Grid ' + s.grid + ' (' + s.numbering + '). Free agent cells: ' + (s.freeAgentCells.join(', ') || 'none') + '; user priority cells: ' + s.userCells.join(', ') + '; held: ' + (s.held.map(h => '[' + h.cells.join(',') + '] ' + (h.isCurrentSession ? 'this session' : h.workspaceName)).join('; ') || 'none') + '.';
 function createLayout({ directory, workspaceName = 'Azrael', grid = () => DEFAULT_GRID, now = Date.now, alive = pid => { try { process.kill(pid, 0); return true; } catch (e) { return e.code === 'EPERM'; } } }) {
   const owner = randomUUID();
@@ -151,4 +179,4 @@ function createLayout({ directory, workspaceName = 'Azrael', grid = () => DEFAUL
     },
   };
 }
-module.exports = { createLayout, rectangle, windowKey, DEFAULT_GRID, MAX_CELLS, autoChoices, userCells, agentCells, describe };
+module.exports = { createLayout, rectangle, windowKey, DEFAULT_GRID, MAX_CELLS, autoChoices, userCells, agentCells, describe, coveredCells, userRectangle, cellRect };

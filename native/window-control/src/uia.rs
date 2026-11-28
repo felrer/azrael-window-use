@@ -525,6 +525,10 @@ pub fn act(element: &IUIAutomationElement, action: &Action, value: Option<Value>
                 if pattern.CurrentIsReadOnly()?.as_bool() {
                     return Err(Error::new("readonly-element", "Element value is read only"));
                 }
+                // Classic edit controls (Edit, WindowsForms10.EDIT, RichEdit)
+                // only break lines on CRLF; a bare LF joins the lines.
+                let class = element.CurrentClassName().map(|name| name.to_string().to_ascii_lowercase()).unwrap_or_default();
+                let value = if class.contains("edit") { value.replace("\r\n", "\n").replace('\n', "\r\n") } else { value };
                 pattern.SetValue(&BSTR::from(value))?;
             }
             Action::Scroll => {

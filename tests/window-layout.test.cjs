@@ -185,3 +185,49 @@ test('place_window reports layout changes and refuses cells chosen for an old gr
   const auto = await runtime.call('place_window', { windowId });
   assert.deepEqual([auto.cells, auto.layoutChanged.reservationsCleared, auto.layoutChanged.grid], [[1, 4], true, '3x2']);
 });
+
+test('list_windows flags user windows over work cells and userArea tidies them into the user cells', { skip: process.platform !== 'win32' }, async t => {
+  const root = path.resolve(__dirname, '../artifacts/verification/unit');
+  fs.mkdirSync(root, { recursive: true });
+  const directory = fs.mkdtempSync(path.join(root, 'layout-tidy-'));
+  const permissions = new PermissionService({ directory, selfExecutables: [fixtureExecutable('WindowUse/WindowUse.exe')] });
+  const base = { pid: process.pid, processCreated: 'abc', minimized: false, widthPx: 800, heightPx: 600, dpi: 96 };
+  const report = { ...base, executable: fixtureExecutable('Apps/Report.exe'), hwnd: '9', title: 'Report' };
+  const memo = { ...base, executable: fixtureExecutable('Apps/Memo.exe'), hwnd: 'a', title: 'Memo' };
+  const tool = { ...base, executable: fixtureExecutable('Apps/Overlay.exe'), hwnd: 'b', title: 'Overlay' };
+  let bounds = { report: { left: 0, top: 0, right: 3840, bottom: 2088 } };
+  const places = [];
+  const backend = {
+    async request(method, args) {
+      if (method === 'listWindows') {
+        const list = [{ ...report, bounds: bounds.report, maximized: true, arrangeable: true }, { ...memo, bounds: { left: 2600, top: 100, right: 3800, bottom: 900 }, maximized: false, arrangeable: true }, { ...tool, bounds: { left: 0, top: 0, right: 3840, bottom: 2088 }, maximized: false, arrangeable: false }];
+        Object.defineProperty(list, 'workArea', { value: { left: 0, top: 0, right: 3840, bottom: 2088 }, enumerable: false });
+        return list;
+      }
+      const window = [report, memo, tool].find(w => w.hwnd === args.window.hwnd);
+      if (method === 'status') return { window, captureGeometry: { originX: 0, originY: 0, widthPx: 800, heightPx: 600, dpi: 96 } };
+      if (method === 'place') { places.push(args); if (window === report) bounds = { report: { left: 2560, top: 0, right: 3840, bottom: 2088 } }; return { window, fitted: true }; }
+      throw new Error('Unexpected native operation: ' + method);
+    },
+    async dispose() {},
+  };
+  const runtime = createRuntime({ directory, permissions, backend });
+  t.after(async () => { try { await runtime.dispose(); } finally { permissions.dispose(); fs.rmSync(directory, { recursive: true }); } });
+  permissions.save({ mode: 'full' });
+  const list = await runtime.call('list_windows', {});
+  const byTitle = title => list.candidates.find(c => c.title === title);
+  // The maximized report covers every work cell; the memo sits in the user
+  // column and the click-through overlay is not an arrangeable window.
+  assert.deepEqual(byTitle('Report').coversWorkCells, [1, 2, 4, 5]);
+  assert.equal(byTitle('Memo').coversWorkCells, undefined);
+  assert.equal(byTitle('Overlay').coversWorkCells, undefined);
+  await assert.rejects(runtime.call('place_window', { windowId: byTitle('Report').windowId, userArea: true, cells: [3] }), { code: 'invalid_request' });
+  const tidied = await runtime.call('place_window', { windowId: byTitle('Report').windowId, userArea: true });
+  assert.deepEqual([tidied.cells, tidied.userArea, tidied.layout.held], [[3, 6], true, []]);
+  assert.deepEqual(places.at(-1), { columns: 3, rows: 2, column: 2, row: 0, columnSpan: 1, rowSpan: 2, window: places.at(-1).window });
+  const after = await runtime.call('list_windows', {});
+  assert.equal(after.candidates.find(c => c.title === 'Report').coversWorkCells, undefined);
+  // Without user priority cells there is nowhere to tidy to.
+  layoutSettings(directory).saveUserCells([]);
+  await assert.rejects(runtime.call('place_window', { windowId: byTitle('Report').windowId, userArea: true }), err => err.code === 'invalid_request' && /No user priority cells/.test(err.message));
+});
