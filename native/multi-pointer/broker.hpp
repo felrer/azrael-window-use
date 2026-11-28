@@ -1039,7 +1039,7 @@ class Broker {
     }
     static void validateKey(int vk) {
         require(vk != VK_PACKET && vk != VK_PROCESSKEY && vk != VK_SHIFT && vk != VK_CONTROL && vk != VK_MENU,
-            "invalid_params","Use concrete virtual keys; generic modifiers, VK_PACKET and VK_PROCESSKEY are unsupported");
+            "invalid_params","Use concrete virtual keys such as 160 (left Shift) or 162 (left Ctrl); generic modifiers 16/17/18, VK_PACKET and VK_PROCESSKEY are unsupported");
         require(vk != VK_LWIN && vk != VK_RWIN && vk != VK_LMENU && vk != VK_RMENU && vk != VK_APPS && vk != VK_SNAPSHOT &&
             !(vk>=VK_BROWSER_BACK && vk<=VK_LAUNCH_APP2),"unsupported_key","Windows, Alt, shell/app-launch, browser, media and screenshot keys are unsupported");
     }

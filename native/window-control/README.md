@@ -65,6 +65,7 @@ state if their provider supports it; inspection does not restore them.
 `resize` takes positive finite `widthDip`/`heightDip`, interpreted as outer-window dimensions at target
 DPI. It checks normal/resizable state, app min/max constraints and current monitor work area, preserves
 x/y and uses no-activation/no-Z-order flags. App rejection returns an explicit error with actual size.
+`listWindows` returns `windows` and the primary monitor `workArea`; each window also carries its visible `bounds`, `maximized` and `arrangeable` (not cloaked, tool, no-activate or click-through, framed and titled). `setValue` on a classic edit control (class name containing `edit`, such as Edit, WindowsForms10.EDIT or RichEdit) converts line breaks to CRLF so multi-line text keeps its lines.
 `place` takes `columns`/`rows` (1-8) and a `column`/`row` start with `columnSpan`/`rowSpan`, and moves
 the window so its visible frame (DWM extended frame bounds) fills that rectangle of the primary monitor
 work area. Invisible resize borders are compensated. A maximized window is restored with

@@ -15,13 +15,13 @@ function fixture(t) {
   const files=['azrael-multi-pointer.exe','THIRD_PARTY_NOTICES.md'].map(name=>{const bytes=Buffer.from('non-executable test fixture '+name);fs.writeFileSync(path.join(runtime,name),bytes);return {path:name,bytes:bytes.length,sha256:sha(bytes)};});
   const manifest=JSON.stringify({schema:1,kind:'azrael-multi-pointer',platform:'win32',arch:'x64',sourceSha256:'b'.repeat(64),files});
   fs.writeFileSync(path.join(runtime,'manifest.json'),manifest);
-  const calls=[],diagnostics=[];let failure,response={},failurePartial={},stopped={terminationVerified:true,exitCode:0,signal:null};
+  const calls=[],diagnostics=[];let failure,failureDetails={},response={},failurePartial={},stopped={terminationVerified:true,exitCode:0,signal:null};
   const provider=createSwitchedInputProvider({directory:runtime,manifestSha256:sha(manifest),modulePath:path.resolve(__dirname,'../vendor/azrael/multi-pointer-mcp.cjs')},{stateDirectory:path.join(directory,'state'),platform:'win32',arch:'x64',onDiagnostic:d=>diagnostics.push(d),createNativeBroker:()=>({
-    async call(method,args){calls.push({method,args});if(failure===method){failure=undefined;throw Object.assign(Error('fixture failure'),{details:{code:'collaboration_failed',actionExecuted:false,partial:failurePartial,brokerDiagnostic:{event:'window_use.broker_failure',pid:12345,stage:'operation',method,nativeCode:'collaboration_failed'}}});}return response;},
+    async call(method,args){calls.push({method,args});if(failure===method){failure=undefined;throw Object.assign(Error('fixture failure'),{details:{code:'collaboration_failed',actionExecuted:false,partial:failurePartial,...failureDetails,brokerDiagnostic:{event:'window_use.broker_failure',pid:12345,stage:'operation',method,nativeCode:'collaboration_failed'}}});}return response;},
     async close(){return stopped;}
   })});
   t.after(async()=>{await provider.dispose();fs.rmSync(directory,{recursive:true});assert.equal(fs.existsSync(directory),false);});
-  return {provider,calls,diagnostics,directory,runtime,setStopped:value=>stopped=value,failNext:(method,partial={})=>{failure=method;failurePartial=partial;},respond:value=>response=value};
+  return {provider,calls,diagnostics,directory,runtime,setStopped:value=>stopped=value,failNext:(method,partial={},details={})=>{failure=method;failurePartial=partial;failureDetails=details;},respond:value=>response=value};
 }
 
 // Retained: simplifying close into a single "failed" bit loses startup evidence
@@ -223,4 +223,14 @@ test('curved drag initializes and pins its explicit first point then forwards on
   assert.deepEqual(calls[3].args,{points,operationId:1,pointerId:'model'});
   assert.deepEqual(validateInput({action:'drag',x:30,y:40}),{action:'drag',x:30,y:40});
   assert.deepEqual(validateDesktopInput({action:'drag',x:30,y:40,fromX:10,fromY:20}),{action:'drag',x:30,y:40,fromX:10,fromY:20});
+});
+
+// A request the broker refuses before sending input must say why, not ask for
+// a fresh capture (agents otherwise retry the same malformed chord).
+test('broker parameter rejections surface as invalid_request with the broker reason',async t=>{
+  const f=fixture(t);
+  f.failNext('click',{},{code:'invalid_params',message:'Use concrete virtual keys such as 160 (left Shift) or 162 (left Ctrl)'});
+  await assert.rejects(f.provider.input('thread',target,{action:'click',button:'left',x:10,y:20}),e=>e.code==='invalid_request'&&e.nativeCode==='invalid_params'&&e.actionExecuted===false&&e.message.includes('162 (left Ctrl)')&&!e.observationRequired);
+  f.failNext('click');
+  await assert.rejects(f.provider.input('thread',target,{action:'click',button:'left',x:10,y:20}),{code:'state_changed',nativeCode:'collaboration_failed'});
 });

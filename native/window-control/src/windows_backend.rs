@@ -579,7 +579,35 @@ fn list_windows() -> Result<Value> {
     unsafe {
         EnumWindows(Some(collect), LPARAM(&mut windows as *mut _ as isize))?;
     }
-    Ok(json!({ "windows": windows }))
+    // Layout facts for place_window: the visible frame, maximized state and
+    // whether the window is an ordinary arrangeable app window (not cloaked,
+    // tool, no-activate or click-through, and with a caption or sizing frame).
+    let mut entries = Vec::with_capacity(windows.len());
+    for window in &windows {
+        let mut value = serde_json::to_value(window).map_err(|_| Error::new("native-error", "Window serialization failed"))?;
+        if let Ok(hwnd) = handle(window) {
+            unsafe {
+                if let Ok(bounds) = visible_bounds(hwnd) {
+                    value["bounds"] = json!({ "left": bounds.left, "top": bounds.top, "right": bounds.right, "bottom": bounds.bottom });
+                }
+                let mut cloaked = 0u32;
+                let _ = DwmGetWindowAttribute(hwnd, DWMWA_CLOAKED, &mut cloaked as *mut _ as *mut std::ffi::c_void, size_of::<u32>() as u32);
+                let style = GetWindowLongPtrW(hwnd, GWL_STYLE) as u32;
+                let extended = GetWindowLongPtrW(hwnd, GWL_EXSTYLE) as u32;
+                let framed = style & (WS_CAPTION.0 | WS_THICKFRAME.0) != 0;
+                let passive = extended & (WS_EX_TOOLWINDOW.0 | WS_EX_NOACTIVATE.0 | WS_EX_TRANSPARENT.0) != 0;
+                value["maximized"] = json!(IsZoomed(hwnd).as_bool());
+                value["arrangeable"] = json!(cloaked == 0 && framed && !passive && !window.title.is_empty());
+            }
+        }
+        entries.push(value);
+    }
+    let area = unsafe {
+        let mut monitor = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+        GetMonitorInfoW(MonitorFromPoint(POINT { x: 0, y: 0 }, MONITOR_DEFAULTTOPRIMARY), &mut monitor).ok()?;
+        monitor.rcWork
+    };
+    Ok(json!({ "windows": entries, "workArea": { "left": area.left, "top": area.top, "right": area.right, "bottom": area.bottom } }))
 }
 
 fn point_bounds_error() -> Error {
