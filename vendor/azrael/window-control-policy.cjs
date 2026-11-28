@@ -69,12 +69,14 @@ function createWindowOwner({ backend, layoutGrid, authorize, approve, requestPer
   // time. Each thread remembers the layout it last saw, so results can report
   // a change (layoutChanged) and cell numbers chosen for an older grid size are
   // refused instead of landing in a different place.
-  // After an agent places its window, other windows that still lie over work
-  // cells (typically a maximized user window) are moved into the user priority
-  // cells. The user priority setting is the consent. Only ordinary app windows
-  // this thread may already control without a new approval are moved; windows
-  // with a cell reservation, another session's control lease, protected or
-  // minimized windows stay where they are. Failures leave the window alone.
+  // After an agent places its window, the user's frontmost window is moved into
+  // the user priority cells when it lies over work cells (typically a maximized
+  // window the user is working in). The user priority setting is the consent.
+  // Only that one window is considered: the first ordinary app window in
+  // Z-order (the native list is top to bottom) that is not the placed window
+  // and has no cell reservation. Windows behind it are never moved. It is moved
+  // only when this thread may already control it without a new approval and no
+  // other session holds its control lease; otherwise nothing moves.
   async function tidyCoveringWindows(thread, raw, own) {
     const area = raw?.workArea, g = layout.grid(), target = userRectangle(g), tidied = [];
     if (!Array.isArray(raw) || !area || !target.length) return tidied;
@@ -83,15 +85,17 @@ function createWindowOwner({ backend, layoutGrid, authorize, approve, requestPer
     for (const item of raw) {
       let w; try { w = descriptor(item); } catch { continue; }
       if (same(w, own) || w.minimized || item.arrangeable !== true || heldKeys.has(layout.windowKey(w))) continue;
-      if (!coveredCells(item.bounds, area, g).length) continue;
-      if (observationAllowed && !mayExposeTitle(w, thread)) continue;
-      if (occupancyOf(w, thread).status !== 'available') continue;
+      // This is the user's frontmost window; decide for it alone.
+      if (!coveredCells(item.bounds, area, g).length) break;
+      if (observationAllowed && !mayExposeTitle(w, thread)) break;
+      if (occupancyOf(w, thread).status !== 'available') break;
       try {
-        if (!await authorize({ ...w }, thread, { permission: 'control', operation: 'place_window' })) continue;
-        const result = await backend.request('place', { ...layout.rectangle(target, g), window: { ...w } });
-        if (!same(descriptor(result?.window || result), w)) continue;
-        tidied.push({ appName: (process.platform === 'win32' ? path.win32 : path).basename(w.executable), title: w.title, cells: target });
+        if (await authorize({ ...w }, thread, { permission: 'control', operation: 'place_window' })) {
+          const result = await backend.request('place', { ...layout.rectangle(target, g), window: { ...w } });
+          if (same(descriptor(result?.window || result), w)) tidied.push({ appName: (process.platform === 'win32' ? path.win32 : path).basename(w.executable), title: w.title, cells: target });
+        }
       } catch { /* A window that refuses to move stays where it is. */ }
+      break;
     }
     return tidied;
   }
