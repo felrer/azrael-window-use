@@ -1,9 +1,9 @@
 'use strict';
 // Screen layout reservations over a columns x rows grid of the primary monitor
 // work area (default 3x2, set in Window Use settings). Cells are numbered
-// row-major from 1 (for 3x2: 1-3 top row, 4-6 bottom row). Agents work in all
-// columns but the right-most; the right-most column is the user's area and is
-// assigned only on explicit request. Reservations are files shared by every
+// row-major from 1 (for 3x2: 1-3 top row, 4-6 bottom row). The user cells
+// (set in settings by clicking the preview; default the right-most column) are
+// the user's area and are assigned only on explicit request. Reservations are files shared by every
 // Window Use host on the desktop; a reservation lapses when its host process
 // exits, its session closes, its window disappears from the live list, or the
 // grid size changes.
@@ -19,11 +19,18 @@ const gridName = g => g.columns + 'x' + g.rows;
 const cellAt = (g, column, row) => row * g.columns + column + 1;
 const numbering = g => Array.from({ length: g.rows }, (_, row) => cellAt(g, 0, row) + '-' + cellAt(g, g.columns - 1, row) + (row === 0 ? ' top row' : row === g.rows - 1 ? ' bottom row' : ' row ' + (row + 1))).join(', ');
 const columnCells = (g, column) => Array.from({ length: g.rows }, (_, row) => cellAt(g, column, row));
-const userCells = g => columnCells(g, g.columns - 1);
-const agentCells = g => Array.from({ length: g.columns * g.rows }, (_, i) => i + 1).filter(c => (c - 1) % g.columns !== g.columns - 1);
+const userCells = g => Array.isArray(g.userCells) ? [...g.userCells] : columnCells(g, g.columns - 1);
+const agentCells = g => { const user = new Set(userCells(g)); return Array.from({ length: g.columns * g.rows }, (_, i) => i + 1).filter(c => !user.has(c)); };
 // Auto-assignment order: each agent column at full height from the left, then
 // single cells in the same order.
-const autoChoices = g => [...Array.from({ length: g.columns - 1 }, (_, c) => columnCells(g, c)), ...(g.rows > 1 ? Array.from({ length: g.columns - 1 }, (_, c) => columnCells(g, c).map(cell => [cell])).flat() : [])];
+// Auto-assignment order: each column whose cells are all agent cells, at full
+// height from the left, then single agent cells column by column.
+const autoChoices = g => {
+  const agent = new Set(agentCells(g)), columns = Array.from({ length: g.columns }, (_, c) => columnCells(g, c));
+  const full = columns.filter(cells => cells.every(cell => agent.has(cell)));
+  const singles = columns.flat().filter(cell => agent.has(cell)).map(cell => [cell]);
+  return [...full, ...(g.rows > 1 || full.length === 0 ? singles : [])];
+};
 function rectangle(cells, g = DEFAULT_GRID) {
   const count = g.columns * g.rows;
   if (!Array.isArray(cells) || cells.length > count || cells.some(c => !Number.isInteger(c) || c < 1 || c > count) || new Set(cells).size !== cells.length) {
@@ -40,7 +47,13 @@ const describe = s => 'Grid ' + s.grid + ' (' + s.numbering + '). Free agent cel
 function createLayout({ directory, workspaceName = 'Azrael', grid = () => DEFAULT_GRID, now = Date.now, alive = pid => { try { process.kill(pid, 0); return true; } catch (e) { return e.code === 'EPERM'; } } }) {
   const owner = randomUUID();
   const file = cell => path.join(directory, 'cell-' + cell + '.json');
-  const currentGrid = () => { const g = grid(); return g && Number.isInteger(g.columns) && Number.isInteger(g.rows) && g.columns >= 2 && g.rows >= 1 && g.columns * g.rows <= MAX_CELLS ? { columns: g.columns, rows: g.rows } : { ...DEFAULT_GRID }; };
+  const currentGrid = () => {
+    const g = grid();
+    if (!(g && Number.isInteger(g.columns) && Number.isInteger(g.rows) && g.columns >= 1 && g.rows >= 1 && g.columns * g.rows <= MAX_CELLS)) return { ...DEFAULT_GRID };
+    const count = g.columns * g.rows, cells = g.userCells;
+    const valid = Array.isArray(cells) && cells.length < count && new Set(cells).size === cells.length && cells.every(c => Number.isInteger(c) && c >= 1 && c <= count);
+    return { columns: g.columns, rows: g.rows, ...(valid ? { userCells: [...cells].sort((a, b) => a - b) } : {}) };
+  };
   function locked(fn) {
     fs.mkdirSync(directory, { recursive: true });
     if (!fs.lstatSync(directory).isDirectory() || fs.lstatSync(directory).isSymbolicLink()) throw new Error('Invalid layout directory');
@@ -138,4 +151,4 @@ function createLayout({ directory, workspaceName = 'Azrael', grid = () => DEFAUL
     },
   };
 }
-module.exports = { createLayout, rectangle, windowKey, DEFAULT_GRID, MAX_CELLS, autoChoices, userCells };
+module.exports = { createLayout, rectangle, windowKey, DEFAULT_GRID, MAX_CELLS, autoChoices, userCells, agentCells };

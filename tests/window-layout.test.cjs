@@ -52,11 +52,11 @@ test('the grid comes from settings: other sizes, automatic order, user column an
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'window-layout-grid-'));
   t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
   const settings = layoutSettings(directory);
-  assert.deepEqual(settings.read(), { columns: 3, rows: 2 });
+  assert.deepEqual(settings.read(), { columns: 3, rows: 2, userCells: [3, 6] });
   for (const bad of [{ columns: 1, rows: 2 }, { columns: 7, rows: 2 }, { columns: 3, rows: 5 }, { columns: 3, rows: 2, extra: 1 }, { columns: 2.5, rows: 2 }]) assert.throws(() => settings.save(bad), { code: 'invalid_settings' });
   fs.writeFileSync(settings.file, '{broken');
-  assert.deepEqual(settings.read(), { columns: 3, rows: 2 });
-  assert.deepEqual(settings.save({ columns: 4, rows: 2 }), { columns: 4, rows: 2 });
+  assert.deepEqual(settings.read(), { columns: 3, rows: 2, userCells: [3, 6] });
+  assert.deepEqual(settings.save({ columns: 4, rows: 2 }), { columns: 4, rows: 2, userCells: [4, 8] });
   assert.deepEqual(autoChoices({ columns: 4, rows: 2 }), [[1, 5], [2, 6], [3, 7], [1], [5], [2], [6], [3], [7]]);
   assert.deepEqual(autoChoices({ columns: 2, rows: 1 }), [[1]]);
   assert.deepEqual(userCells({ columns: 4, rows: 3 }), [4, 8, 12]);
@@ -69,6 +69,23 @@ test('the grid comes from settings: other sizes, automatic order, user column an
   assert.deepEqual(layout.reserve({ session: 's', window: win(3) }).cells, [3, 7]);
   const summary = layout.summary('s');
   assert.deepEqual([summary.grid, summary.numbering, summary.userCells, summary.freeAgentCells], ['4x2', '1-4 top row, 5-8 bottom row', [4, 8], []]);
+  // User cells chosen in settings: agents skip them automatically.
+  for (const bad of [[9], [1, 1], [1, 2, 3, 4, 5, 6, 7, 8], 'x']) assert.throws(() => settings.saveUserCells(bad), { code: 'invalid_settings' });
+  assert.deepEqual(settings.saveUserCells([8, 7]), { columns: 4, rows: 2, userCells: [7, 8] });
+  assert.deepEqual(layout.summary('s').userCells, [7, 8]);
+  assert.deepEqual(layout.summary('s').freeAgentCells, [4]);
+  layout.releaseSession();
+  assert.deepEqual(layout.reserve({ session: 's', window: win(1) }).cells, [1, 5]);
+  assert.deepEqual(layout.reserve({ session: 's', window: win(2) }).cells, [2, 6]);
+  assert.deepEqual(layout.reserve({ session: 's', window: win(3) }).cells, [3]);
+  assert.deepEqual(layout.reserve({ session: 's', window: win(4) }).cells, [4]);
+  assert.throws(() => layout.reserve({ session: 's', window: win(5) }), { code: 'window_busy' });
+  assert.deepEqual(settings.saveUserCells([]).userCells, []);
+  assert.deepEqual(layout.summary('s').freeAgentCells, [7, 8]);
+  layout.releaseSession();
+  assert.deepEqual(settings.reset(), { columns: 3, rows: 2, userCells: [3, 6] });
+  settings.save({ columns: 4, rows: 2 });
+  assert.deepEqual(layout.reserve({ session: 's', window: win(1) }).cells, [1, 5]);
   // Changing the grid drops reservations made for the old size.
   settings.save({ columns: 3, rows: 3 });
   assert.equal(layout.claims().size, 0);

@@ -98,27 +98,36 @@
   }
   function layoutGrid(grid) {
     const save = next => command('setLayoutGrid', next);
+    const count = grid.columns * grid.rows;
+    const userCells = new Set(Array.isArray(grid.userCells) ? grid.userCells : Array.from({ length: grid.rows }, (_, line) => line * grid.columns + grid.columns));
+    const isDefault = grid.columns === 3 && grid.rows === 2 && userCells.size === 2 && userCells.has(3) && userCells.has(6);
     const block = node('div', 'grid-setting');
-    const head = row('창 배치 격자', 'Agent가 창을 배치하는 화면 칸입니다. 가장 오른쪽 열은 사용자 공간으로 남깁니다.', null);
+    const head = row('작업 영역 격자', '', null);
     const controls = node('div', 'grid-steppers');
     controls.append(stepper('가로', '칸', grid.columns, 2, 6, columns => save({ columns, rows: grid.rows })), stepper('세로', '칸', grid.rows, 1, 4, rows => save({ columns: grid.columns, rows })));
     head.append(controls);
     const preview = node('div', 'grid-preview');
-    preview.setAttribute('role', 'img');
-    preview.setAttribute('aria-label', `가로 ${grid.columns}칸, 세로 ${grid.rows}칸 격자. 오른쪽 ${grid.rows}칸은 사용자 공간입니다.`);
+    preview.setAttribute('role', 'group');
+    preview.setAttribute('aria-label', `가로 ${grid.columns}칸, 세로 ${grid.rows}칸 격자. 칸을 눌러 사용자 영역을 지정합니다.`);
     preview.style.gridTemplateColumns = `repeat(${grid.columns}, 1fr)`;
     preview.style.gridTemplateRows = `repeat(${grid.rows}, 1fr)`;
     for (let line = 0; line < grid.rows; line++) for (let column = 0; column < grid.columns; column++) {
-      const user = column === grid.columns - 1;
-      const cell = node('div', user ? 'grid-cell user' : 'grid-cell');
-      cell.append(node('span', 'cell-number', String(line * grid.columns + column + 1)));
-      if (user && line === 0) cell.append(node('span', 'cell-tag', '사용자'));
+      const number = line * grid.columns + column + 1, user = userCells.has(number);
+      // Toggling keeps at least one cell available to agents.
+      const lastAgent = !user && count - userCells.size === 1;
+      const cell = button('', () => { const next = new Set(userCells); if (user) next.delete(number); else next.add(number); command('setLayoutUserCells', { cells: [...next].sort((a, b) => a - b) }); }, user ? 'grid-cell user' : 'grid-cell');
+      cell.disabled = pending || lastAgent;
+      cell.setAttribute('aria-pressed', String(user));
+      cell.setAttribute('aria-label', `${number}번 칸, ${user ? '사용자 영역' : '작업 칸'}`);
+      cell.title = lastAgent ? '작업 칸이 하나 이상 있어야 합니다' : user ? '눌러서 작업 칸으로 바꾸기' : '눌러서 사용자 영역으로 지정';
+      cell.append(node('span', 'cell-number', String(number)));
+      if (user) cell.append(node('span', 'cell-tag', '사용자'));
       preview.append(cell);
     }
     const legend = node('div', 'grid-legend');
     const key = (className, text) => { const item = node('span', 'legend-item'); item.append(node('span', 'swatch ' + className), node('span', '', text)); return item; };
-    legend.append(key('agent', 'Agent 칸'), key('user', '사용자 칸'));
-    if (grid.columns !== 3 || grid.rows !== 2) legend.append(button('기본값 3×2', () => save({ columns: 3, rows: 2 }), 'text-button'));
+    legend.append(key('agent', '작업 칸'), key('user', '사용자 영역'), node('span', 'legend-hint', '칸을 눌러 사용자 영역을 바꿉니다'));
+    if (!isDefault) legend.append(button('기본값으로', () => command('resetLayout'), 'text-button'));
     const body = node('div', 'grid-body'); body.append(preview, legend);
     block.append(head, body);
     return block;
