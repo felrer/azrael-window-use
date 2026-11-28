@@ -1,37 +1,60 @@
 'use strict';
-// Screen layout grid for place_window, kept apart from permissions.json so a
-// grid change never revokes app grants. Default: 3 columns x 2 rows. The
-// right-most column is the user's area, so at least two columns are needed.
+// Screen layout for place_window, kept apart from permissions.json so a
+// change never revokes app grants. Default: 3 columns x 2 rows with the
+// right-most column as the user's area. userCells lists the cells agents leave
+// to the user (row-major numbers from 1); changing the grid size resets it to
+// the right-most column. At least one cell must stay available to agents.
 const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const fail = (code, message) => Object.assign(new Error(message), { code, actionExecuted: false });
-const DEFAULT_GRID = Object.freeze({ columns: 3, rows: 2 });
 const LIMITS = Object.freeze({ columns: [2, 6], rows: [1, 4] });
-function validGrid(value) {
+const rightColumn = (columns, rows) => Array.from({ length: rows }, (_, row) => row * columns + columns);
+const DEFAULT_GRID = Object.freeze({ columns: 3, rows: 2, userCells: Object.freeze(rightColumn(3, 2)) });
+function validSize(value) {
   return !!value && Number.isInteger(value.columns) && Number.isInteger(value.rows)
     && value.columns >= LIMITS.columns[0] && value.columns <= LIMITS.columns[1]
     && value.rows >= LIMITS.rows[0] && value.rows <= LIMITS.rows[1];
 }
+function validCells(cells, columns, rows) {
+  const count = columns * rows;
+  return Array.isArray(cells) && cells.length < count && new Set(cells).size === cells.length && cells.every(c => Number.isInteger(c) && c >= 1 && c <= count);
+}
+const normalize = value => {
+  const userCells = validCells(value.userCells, value.columns, value.rows) ? [...value.userCells].sort((a, b) => a - b) : rightColumn(value.columns, value.rows);
+  return { columns: value.columns, rows: value.rows, userCells };
+};
+const validGrid = value => validSize(value) && (value.userCells === undefined || validCells(value.userCells, value.columns, value.rows));
 function layoutSettings(directory) {
   const file = path.join(directory, 'layout.json');
-  // A missing or invalid file falls back to the default grid.
+  // A missing or invalid file falls back to the default layout.
   function read() {
     try {
       const info = fs.lstatSync(file);
-      if (!info.isFile() || info.isSymbolicLink() || info.size > 4096) return { ...DEFAULT_GRID };
+      if (!info.isFile() || info.isSymbolicLink() || info.size > 4096) return normalize(DEFAULT_GRID);
       const value = JSON.parse(fs.readFileSync(file, 'utf8'));
-      return value?.schema === 1 && validGrid(value) ? { columns: value.columns, rows: value.rows } : { ...DEFAULT_GRID };
-    } catch { return { ...DEFAULT_GRID }; }
+      return value?.schema === 1 && validSize(value) ? normalize(value) : normalize(DEFAULT_GRID);
+    } catch { return normalize(DEFAULT_GRID); }
   }
-  function save(grid) {
-    if (!validGrid(grid) || Object.keys(grid).some(key => !['columns', 'rows'].includes(key))) throw fail('invalid_settings', `격자는 가로 ${LIMITS.columns[0]}-${LIMITS.columns[1]}칸, 세로 ${LIMITS.rows[0]}-${LIMITS.rows[1]}칸이어야 합니다.`);
+  function write(value) {
     fs.mkdirSync(directory, { recursive: true });
     const temp = file + '.' + crypto.randomUUID() + '.tmp';
-    try { fs.writeFileSync(temp, JSON.stringify({ schema: 1, columns: grid.columns, rows: grid.rows }) + '\n', { flag: 'wx', mode: 0o600 }); fs.renameSync(temp, file); }
+    try { fs.writeFileSync(temp, JSON.stringify({ schema: 1, columns: value.columns, rows: value.rows, userCells: value.userCells }) + '\n', { flag: 'wx', mode: 0o600 }); fs.renameSync(temp, file); }
     finally { try { fs.unlinkSync(temp); } catch {} }
     return read();
   }
-  return { read, save, file };
+  // Sets the grid size; the user area returns to the right-most column.
+  function save(grid) {
+    if (!validSize(grid) || Object.keys(grid).some(key => !['columns', 'rows'].includes(key))) throw fail('invalid_settings', `격자는 가로 ${LIMITS.columns[0]}-${LIMITS.columns[1]}칸, 세로 ${LIMITS.rows[0]}-${LIMITS.rows[1]}칸이어야 합니다.`);
+    return write({ columns: grid.columns, rows: grid.rows, userCells: rightColumn(grid.columns, grid.rows) });
+  }
+  // Sets which cells of the current grid belong to the user.
+  function saveUserCells(cells) {
+    const current = read();
+    if (!validCells(cells, current.columns, current.rows)) throw fail('invalid_settings', '사용자 영역은 현재 격자 안의 칸이어야 하고, 작업 칸이 하나 이상 남아야 합니다.');
+    return write({ ...current, userCells: [...cells].sort((a, b) => a - b) });
+  }
+  function reset() { return write(normalize(DEFAULT_GRID)); }
+  return { read, save, saveUserCells, reset, file };
 }
-module.exports = { layoutSettings, DEFAULT_GRID, LIMITS, validGrid };
+module.exports = { layoutSettings, DEFAULT_GRID, LIMITS, validGrid, rightColumn };

@@ -38,6 +38,6 @@ The read adjustment preserves bounded field retrieval and prevents a future host
 
 - Deferred focus restoration is opt-in: without `keepFocus`, or with `false`, focus returns immediately after each input. `keepFocus: true` holds the target for up to 30s.
 
-- `place_window` (with `window-layout.cjs`) moves a selected window into 3x2 grid cells of the primary work area and reserves those cells across Window Use hosts; the right-most column is the user's area. The grid size comes from the host through `layoutGrid` (default 3x2). `list_windows` reports cell reservations and the grid. The native backend method is `place`.
+- `place_window` (with `window-layout.cjs`) moves a selected window into 3x2 grid cells of the primary work area and reserves those cells across Window Use hosts; the user cells are the user's area. The grid size and user cells come from the host through `layoutGrid` (default 3x2 with the right-most column). `list_windows` reports cell reservations and the grid. The native backend method is `place`.
 
 - Before focus restoration, model input is drained instead of waiting a fixed 50ms. The broker waits for posting after hook receipt, an empty target input queue (attached), two `WM_NULL` round trips, and an extra 150ms for Chromium windows, all within 500ms, and reports `inputDrain`. An unconfirmed drain holds the target for 2s. With immediate restoration, Chrome dropped typed text that was still in flight.
