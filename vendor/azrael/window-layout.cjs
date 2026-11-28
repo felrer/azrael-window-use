@@ -43,7 +43,7 @@ function rectangle(cells, g = DEFAULT_GRID) {
   if (columnSpan * rowSpan !== cells.length) throw windowError('invalid_request', 'cells must form one filled rectangle of the ' + gridName(g) + ' grid (' + numbering(g) + ')');
   return { columns: g.columns, rows: g.rows, column, row, columnSpan, rowSpan };
 }
-const describe = s => 'Grid ' + s.grid + ' (' + s.numbering + '). Free agent cells: ' + (s.freeAgentCells.join(', ') || 'none') + '; user cells: ' + s.userCells.join(', ') + '; held: ' + (s.held.map(h => '[' + h.cells.join(',') + '] ' + (h.isCurrentSession ? 'this session' : h.workspaceName)).join('; ') || 'none') + '.';
+const describe = s => 'Grid ' + s.grid + ' (' + s.numbering + '). Free agent cells: ' + (s.freeAgentCells.join(', ') || 'none') + '; user priority cells: ' + s.userCells.join(', ') + '; held: ' + (s.held.map(h => '[' + h.cells.join(',') + '] ' + (h.isCurrentSession ? 'this session' : h.workspaceName)).join('; ') || 'none') + '.';
 function createLayout({ directory, workspaceName = 'Azrael', grid = () => DEFAULT_GRID, now = Date.now, alive = pid => { try { process.kill(pid, 0); return true; } catch (e) { return e.code === 'EPERM'; } } }) {
   const owner = randomUUID();
   const file = cell => path.join(directory, 'cell-' + cell + '.json');
@@ -151,4 +151,4 @@ function createLayout({ directory, workspaceName = 'Azrael', grid = () => DEFAUL
     },
   };
 }
-module.exports = { createLayout, rectangle, windowKey, DEFAULT_GRID, MAX_CELLS, autoChoices, userCells, agentCells };
+module.exports = { createLayout, rectangle, windowKey, DEFAULT_GRID, MAX_CELLS, autoChoices, userCells, agentCells, describe };

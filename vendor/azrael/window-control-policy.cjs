@@ -5,7 +5,7 @@ const path = require('node:path');
 const os = require('node:os');
 const tasks = require('./window-task-macros.cjs');
 const { createRegistry, createLeaseCoordinator } = require('./window-control-occupancy.cjs');
-const { createLayout, MAX_CELLS } = require('./window-layout.cjs');
+const { createLayout, MAX_CELLS, describe: describeLayout } = require('./window-layout.cjs');
 const ACTIONS = Object.freeze(['invoke', 'setValue', 'toggle', 'select', 'expand', 'collapse', 'scroll']);
 const TOOLS = Object.freeze(['context', 'capture_desktop', 'desktop_input', 'release_desktop_input', 'list_windows', 'inspect', 'press_key', 'list_task_macros', 'save_task_macro', 'run_task_macro', 'capture', 'switched_input', 'release_switched_input', 'status', 'restore_window', 'invoke', 'set_value', 'toggle', 'select', 'expand', 'collapse', 'scroll', 'resize', 'run_size_macro', 'place_window']);
 const OVERLAY_LABELS = Object.freeze({ capture: '화면 확인 중', inspect: '화면 요소 확인 중', invoke: '버튼 실행 중', set_value: '입력값 변경 중', toggle: '전환 중', select: '항목 선택 중', expand: '펼치는 중', collapse: '접는 중', scroll: '스크롤 중', press_key: '키 전달 중', wait_for: '결과 대기 중', assert: '결과 확인 중', resize: '창 크기 변경 중', run_size_macro: '창 크기 변경 중', place_window: '창 배치 중', run_task_macro: '매크로 실행 중' });
@@ -65,6 +65,18 @@ function createWindowOwner({ backend, layoutGrid, authorize, approve, requestPer
   const leases = createLeaseCoordinator({directory:path.join(occupancyDirectory || path.join(codexHome,'azrael','window-use','occupancy'),'claims'),now,workspaceName});
   const layout = createLayout({directory:path.join(occupancyDirectory || path.join(codexHome,'azrael','window-use','occupancy'),'layout'),now,workspaceName,...(layoutGrid?{grid:layoutGrid}:{})});
   const liveKeysOf = raw => Array.isArray(raw) ? new Set(raw.map(w => layout.windowKey(w))) : undefined;
+  // The user can change the grid or the user priority cells in settings at any
+  // time. Each thread remembers the layout it last saw, so results can report
+  // a change (layoutChanged) and cell numbers chosen for an older grid size are
+  // refused instead of landing in a different place.
+  const seenLayouts = new Map();
+  const layoutKey = s => s.grid + '|' + s.userCells.join(',');
+  function noteLayout(thread, summary) {
+    const previous = seenLayouts.get(thread);
+    seenLayouts.set(thread, { grid: summary.grid, userCells: [...summary.userCells] });
+    if (!previous || layoutKey(previous) === layoutKey(summary)) return {};
+    return { layoutChanged: { previousGrid: previous.grid, grid: summary.grid, previousUserCells: previous.userCells, userCells: [...summary.userCells], reservationsCleared: previous.grid !== summary.grid } };
+  }
   const activeLeases = new Map(), sessionCleanups = new Map();
   async function withLease(thread,identity,control,check,fn) {
     const deadline=Date.now()+leaseWaitMs;
@@ -302,7 +314,7 @@ function createWindowOwner({ backend, layoutGrid, authorize, approve, requestPer
         if((selections.get(thread) || 0) !== selection) fail('Operation cancelled');
         const entries = new Map(raw.map(w => {w=descriptor(w);const existing=[...(previous || [])].find(([,old])=>same(old,w)) || allBindings().filter(b=>b.thread===thread&&same(b.identity,w)).map(b=>[b.targetId,b.identity])[0];return [existing?.[0] || crypto.randomUUID(),w];})); candidates.set(thread,entries);for(const b of allBindings().filter(b=>b.thread===thread&&!entries.has(b.targetId))){b.generation++;b.observation=null;scopedBindings.delete(b.targetId);if(bindings.get(thread)===b)bindings.delete(thread);}
         const liveKeys=liveKeysOf(raw),cells=layout.claims(liveKeys);
-        return {candidates:[...entries].map(([windowId,w]) => {const placed=layout.cellsOf(w,thread,cells);return {windowId,appName:(process.platform === 'win32' ? path.win32 : path).basename(w.executable),title:observationAllowed&&!observationAllowed(w,thread)?'':w.title,minimized:w.minimized,occupancy:occupancyOf(w,thread),...(placed?{layout:placed}:{})};}),layout:layout.summary(thread,liveKeys,cells)};
+        return {candidates:[...entries].map(([windowId,w]) => {const placed=layout.cellsOf(w,thread,cells);return {windowId,appName:(process.platform === 'win32' ? path.win32 : path).basename(w.executable),title:observationAllowed&&!observationAllowed(w,thread)?'':w.title,minimized:w.minimized,occupancy:occupancyOf(w,thread),...(placed?{layout:placed}:{})};}),...(summary=>({layout:summary,...noteLayout(thread,summary)}))(layout.summary(thread,liveKeys,cells))};
       }
 
     });
@@ -494,13 +506,19 @@ function createWindowOwner({ backend, layoutGrid, authorize, approve, requestPer
           if (process.platform !== 'win32') throw windowError('unsupported_action', 'Window placement is available on Windows only', { actionExecuted: false });
           const liveKeys = liveKeysOf(await backend.request('listWindows', {}));
           await guard(b, thread, generation);
-          if (Array.isArray(args.cells) && !args.cells.length) { layout.releaseWindow(b.identity); return { ...view(b), cells: [], layout: layout.summary(thread, liveKeys) }; }
+          if (Array.isArray(args.cells) && !args.cells.length) { layout.releaseWindow(b.identity); const summary = layout.summary(thread, liveKeys); return { ...view(b), cells: [], layout: summary, ...noteLayout(thread, summary) }; }
+          const seen = seenLayouts.get(thread), before = layout.summary(thread, liveKeys);
+          if (seen && seen.grid !== before.grid && Array.isArray(args.cells)) {
+            noteLayout(thread, before);
+            throw windowError('state_changed', 'The user changed the layout grid from ' + seen.grid + ' to ' + before.grid + '; cell numbers chosen for the old grid no longer apply and earlier reservations were cleared. Nothing was moved. Choose cells again. ' + describeLayout(before), { actionExecuted: false });
+          }
           const { cells, previous, grid, rectangle } = layout.reserve({ session: thread, window: b.identity, cells: args.cells, liveKeys });
           let placed;
           try { placed = await request(b, thread, generation, 'place', rectangle); }
           catch (error) { if (error.mutationOutcome !== 'unknown') layout.restore({ session: thread, window: b.identity, previous, grid }); throw error; }
           b.observation = null; b.used = true;
-          return { ...view(b), cells, fitted: placed?.fitted === true, observationRequired: true, layout: layout.summary(thread, liveKeys) };
+          const summary = layout.summary(thread, liveKeys);
+          return { ...view(b), cells, fitted: placed?.fitted === true, observationRequired: true, layout: summary, ...noteLayout(thread, summary) };
         }
         b.observation = null;
         const steps = tool === 'resize' ? [{ widthDip: args.widthDip, heightDip: args.heightDip }] : await locked(async () => { const entry = (await readMacros()).find(m => m.id === args.macroId); if (!entry) fail('Unknown macro'); return entry.steps; });

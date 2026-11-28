@@ -141,4 +141,47 @@ test('MCP results carry layout, cells and fitted', () => {
   assert.deepEqual(wide.layout, { grid: '4x2', numbering: '1-4 top row, 5-8 bottom row', userCells: [4, 8], held: [], freeAgentCells: [1, 2, 3, 5, 6, 7] });
   const placed = parse({ windowId: 'w', state: 'ready', cells: [2, 5], fitted: false, observationRequired: true });
   assert.deepEqual([placed.cells, placed.fitted, placed.observationRequired], [[2, 5], false, true]);
+  const changed = parse({ layoutChanged: { previousGrid: '3x2', grid: '4x2', previousUserCells: [3, 6], userCells: [4, 8, 99], reservationsCleared: true, extra: 1 } });
+  assert.deepEqual(changed.layoutChanged, { previousGrid: '3x2', grid: '4x2', previousUserCells: [3, 6], userCells: [4, 8], reservationsCleared: true });
+});
+
+test('place_window reports layout changes and refuses cells chosen for an old grid size', { skip: process.platform !== 'win32' }, async t => {
+  const root = path.resolve(__dirname, '../artifacts/verification/unit');
+  fs.mkdirSync(root, { recursive: true });
+  const directory = fs.mkdtempSync(path.join(root, 'layout-change-'));
+  const permissions = new PermissionService({ directory, selfExecutables: [fixtureExecutable('WindowUse/WindowUse.exe')] });
+  const window = { executable: fixtureExecutable('Apps/Editor.exe'), hwnd: '8', title: 'Doc', pid: process.pid, processCreated: 'abc', minimized: false, widthPx: 800, heightPx: 600, dpi: 96 };
+  const places = [];
+  const backend = {
+    async request(method, args) {
+      if (method === 'listWindows') return [window];
+      if (method === 'status') return { window, captureGeometry: { originX: 0, originY: 0, widthPx: 800, heightPx: 600, dpi: 96 } };
+      if (method === 'place') { places.push(args); return { window, fitted: true }; }
+      throw new Error('Unexpected native operation: ' + method);
+    },
+    async dispose() {},
+  };
+  const runtime = createRuntime({ directory, permissions, backend });
+  t.after(async () => { try { await runtime.dispose(); } finally { permissions.dispose(); fs.rmSync(directory, { recursive: true }); } });
+  permissions.save({ mode: 'full' });
+  const settings = layoutSettings(directory);
+  const windowId = (await runtime.call('list_windows', {})).candidates[0].windowId;
+  assert.deepEqual((await runtime.call('place_window', { windowId })).cells, [1, 4]);
+  // A size change: explicit cells are refused once without moving anything.
+  settings.save({ columns: 4, rows: 2 });
+  const before = places.length;
+  await assert.rejects(runtime.call('place_window', { windowId, cells: [2] }), err => err.code === 'state_changed' && /from 3x2 to 4x2/.test(err.message) && /Grid 4x2/.test(err.message));
+  assert.equal(places.length, before);
+  const retried = await runtime.call('place_window', { windowId, cells: [2] });
+  assert.deepEqual([retried.cells, retried.layoutChanged], [[2], undefined]);
+  assert.deepEqual(places.at(-1).columns, 4);
+  // A user priority change is reported; reservations stay.
+  settings.saveUserCells([2, 8]);
+  const listed = await runtime.call('list_windows', {});
+  assert.deepEqual(listed.layoutChanged, { previousGrid: '4x2', grid: '4x2', previousUserCells: [4, 8], userCells: [2, 8], reservationsCleared: false });
+  assert.deepEqual(listed.candidates[0].layout.cells, [2]);
+  // Automatic placement after a size change proceeds and reports the change.
+  settings.save({ columns: 3, rows: 2 });
+  const auto = await runtime.call('place_window', { windowId });
+  assert.deepEqual([auto.cells, auto.layoutChanged.reservationsCleared, auto.layoutChanged.grid], [[1, 4], true, '3x2']);
 });
