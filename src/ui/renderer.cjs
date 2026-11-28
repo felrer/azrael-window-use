@@ -41,6 +41,16 @@
     try { const snapshot = await bridge.snapshot(); if (revision === startRevision) accept(snapshot); }
     catch (cause) { error = cause?.message || String(cause); render(); }
   }
+  // Line icons drawn with currentColor so they follow the theme tokens.
+  const ICONS = { chevron: 'M4 6l4 4 4-4', check: 'M3.5 8.5l3 3 6-7', minus: 'M4 8h8', plus: 'M8 4v8M4 8h8' };
+  function icon(name, className = 'icon') {
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    svg.setAttribute('viewBox', '0 0 16 16'); svg.setAttribute('class', className); svg.setAttribute('aria-hidden', 'true');
+    svg.setAttribute('fill', 'none'); svg.setAttribute('stroke', 'currentColor'); svg.setAttribute('stroke-width', '1.6');
+    svg.setAttribute('stroke-linecap', 'round'); svg.setAttribute('stroke-linejoin', 'round');
+    const path = document.createElementNS('http://www.w3.org/2000/svg', 'path'); path.setAttribute('d', ICONS[name]); svg.append(path);
+    return svg;
+  }
   function row(label, description, control) {
     const element = node('div', 'row');
     const text = node('div', 'row-text');
@@ -54,12 +64,12 @@
     const trigger = button('', () => menu.hidden ? open() : close());
     trigger.setAttribute('aria-label', label); trigger.setAttribute('aria-haspopup','listbox');
     trigger.setAttribute('aria-expanded','false'); trigger.setAttribute('aria-controls', `picker-${label}`);
-    trigger.append(node('span','', options.find(([value])=>value===selected)?.[1] || selected), node('span','chevron','⌄'));
+    trigger.append(node('span','', options.find(([value])=>value===selected)?.[1] || selected), icon('chevron','chevron'));
     const menu = node('div','mode-options'); menu.id = `picker-${label}`; menu.hidden = true;
     menu.setAttribute('role','listbox'); menu.setAttribute('aria-label',label);
     const entries = options.map(([value,text], index) => {
       const option = button('', () => { close(); handler(value); });
-      option.append(node('span','',text),node('span','check', '✓'));
+      option.append(node('span','',text),icon('check','check'));
       option.setAttribute('role','option'); option.setAttribute('aria-selected',String(value===selected)); option.tabIndex=-1;
       option.addEventListener('keydown',event=>{
         if(['ArrowDown','ArrowUp','Home','End'].includes(event.key)) {
@@ -73,6 +83,45 @@
     trigger.addEventListener('keydown',event=>{if(['ArrowDown','ArrowUp','Home','End'].includes(event.key)){event.preventDefault();open(event.key==='Home'?0:event.key==='End'?entries.length-1:undefined);}});
     picker.addEventListener('focusout',event=>{if(!picker.contains(event.relatedTarget))close();});
     picker.append(trigger,menu);return picker;
+  }
+  // Screen grid for place_window: steppers for columns/rows and a preview of
+  // the screen with agent cells and the user's right-most column.
+  function stepper(label, unit, value, min, max, change) {
+    const group = node('div', 'stepper'); group.setAttribute('role', 'group'); group.setAttribute('aria-label', label);
+    const less = button('', () => change(value - 1), 'step'); less.append(icon('minus')); less.disabled = pending || value <= min;
+    less.setAttribute('aria-label', label + ' 줄이기'); less.title = label + ' 줄이기';
+    const more = button('', () => change(value + 1), 'step'); more.append(icon('plus')); more.disabled = pending || value >= max;
+    more.setAttribute('aria-label', label + ' 늘리기'); more.title = label + ' 늘리기';
+    const shown = node('span', 'step-value', value + unit); shown.setAttribute('aria-live', 'polite');
+    group.append(node('span', 'step-label', label), less, shown, more);
+    return group;
+  }
+  function layoutGrid(grid) {
+    const save = next => command('setLayoutGrid', next);
+    const block = node('div', 'grid-setting');
+    const head = row('창 배치 격자', 'Agent가 창을 배치하는 화면 칸입니다. 가장 오른쪽 열은 사용자 공간으로 남깁니다.', null);
+    const controls = node('div', 'grid-steppers');
+    controls.append(stepper('가로', '칸', grid.columns, 2, 6, columns => save({ columns, rows: grid.rows })), stepper('세로', '칸', grid.rows, 1, 4, rows => save({ columns: grid.columns, rows })));
+    head.append(controls);
+    const preview = node('div', 'grid-preview');
+    preview.setAttribute('role', 'img');
+    preview.setAttribute('aria-label', `가로 ${grid.columns}칸, 세로 ${grid.rows}칸 격자. 오른쪽 ${grid.rows}칸은 사용자 공간입니다.`);
+    preview.style.gridTemplateColumns = `repeat(${grid.columns}, 1fr)`;
+    preview.style.gridTemplateRows = `repeat(${grid.rows}, 1fr)`;
+    for (let line = 0; line < grid.rows; line++) for (let column = 0; column < grid.columns; column++) {
+      const user = column === grid.columns - 1;
+      const cell = node('div', user ? 'grid-cell user' : 'grid-cell');
+      cell.append(node('span', 'cell-number', String(line * grid.columns + column + 1)));
+      if (user && line === 0) cell.append(node('span', 'cell-tag', '사용자'));
+      preview.append(cell);
+    }
+    const legend = node('div', 'grid-legend');
+    const key = (className, text) => { const item = node('span', 'legend-item'); item.append(node('span', 'swatch ' + className), node('span', '', text)); return item; };
+    legend.append(key('agent', 'Agent 칸'), key('user', '사용자 칸'));
+    if (grid.columns !== 3 || grid.rows !== 2) legend.append(button('기본값 3×2', () => save({ columns: 3, rows: 2 }), 'text-button'));
+    const body = node('div', 'grid-body'); body.append(preview, legend);
+    block.append(head, body);
+    return block;
   }
   function appIcon(identity, desktop = false) {
     const icon = node('div','app-icon'); icon.setAttribute('aria-hidden','true');
@@ -128,10 +177,7 @@
     apps('화이트리스트 앱', '승인 요청 모드에서 추가 승인 없이 제어할 앱입니다. 보호된 앱은 항상 차단됩니다.', settings.allowedApps || [], false);
     apps('보호된 앱', '관찰과 제어를 항상 차단합니다.', settings.protectedApps || [], true);
     const appearance = node('section', 'card'); appearance.append(row('테마', '', select([['system', '시스템'], ['light', '라이트'], ['dark', '다크']], state.theme, theme => command('setTheme', { theme }), '테마')));
-    const grid = settings.layoutGrid || { columns: 3, rows: 2 };
-    const range = (from, to) => Array.from({ length: to - from + 1 }, (_, i) => [String(from + i), String(from + i) + '칸']);
-    appearance.append(row('창 배치 격자 가로', 'Agent가 화면을 나눠 쓰는 열 수입니다. 가장 오른쪽 열은 사용자 공간으로 남깁니다.', select(range(2, 6), String(grid.columns), columns => command('setLayoutGrid', { columns: Number(columns), rows: grid.rows }), '창 배치 격자 가로')));
-    appearance.append(row('창 배치 격자 세로', '화면을 위아래로 나누는 행 수입니다. 기본값은 가로 3칸, 세로 2칸입니다.', select(range(1, 4), String(grid.rows), rows => command('setLayoutGrid', { columns: grid.columns, rows: Number(rows) }), '창 배치 격자 세로')));
+    appearance.append(layoutGrid(settings.layoutGrid || { columns: 3, rows: 2 }));
     main.append(node('h2', '', '화면'), appearance);
     const connection = state.connection || {};
     const connectionCard = node('div', 'status-card');
