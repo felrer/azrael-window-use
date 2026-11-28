@@ -11,7 +11,7 @@ at a time. No desktop API is called merely by starting the executable: COM/UIA i
 `shutdown` needs no native initialization. The request line limit is 16 MiB; oversized lines are drained.
 
 Internal requests are `{id,method,params}`. Results are `{id,result}` or `{id,error:{code,message}}`.
-Methods: `listWindows`, `observe`, `inspect`, `status`, `restore`, `resize`, `act`, `overlayShow`, `overlayHide`, `shutdown`.
+Methods: `listWindows`, `observe`, `inspect`, `status`, `restore`, `resize`, `place`, `act`, `overlayShow`, `overlayHide`, `shutdown`.
 Window descriptors returned by `listWindows` contain `hwnd`, `pid`, `processCreated`, `executable`,
 `title`, `minimized`, `widthPx`, `heightPx`, `dpi`. HWND and FILETIME are lowercase hexadecimal without
 `0x`. Each targeted method takes the full descriptor as `params.window`; mutable title/state/size do
@@ -65,6 +65,12 @@ state if their provider supports it; inspection does not restore them.
 `resize` takes positive finite `widthDip`/`heightDip`, interpreted as outer-window dimensions at target
 DPI. It checks normal/resizable state, app min/max constraints and current monitor work area, preserves
 x/y and uses no-activation/no-Z-order flags. App rejection returns an explicit error with actual size.
+`place` takes `columns`/`rows` (1-8) and a `column`/`row` start with `columnSpan`/`rowSpan`, and moves
+the window so its visible frame (DWM extended frame bounds) fills that rectangle of the primary monitor
+work area. Invisible resize borders are compensated. A maximized window is restored with
+SW_SHOWNOACTIVATE first; a minimized window is refused. It uses no-activation/no-Z-order flags and
+returns `fitted` (false when the app minimum size exceeds the rectangle), the actual `bounds`, the
+`target` and the `workArea`.
 `restore` uses SW_SHOWNOACTIVATE and preserves the previous Z-order neighbor when that HWND still exists.
 Both return a fresh descriptor. `status` returns a descriptor, `state`, `foregroundHwnd` and
 `cursorVisible`. Foreground/cursor information is diagnostic; it does not enable desktop input.

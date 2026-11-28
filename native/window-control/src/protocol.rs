@@ -207,6 +207,27 @@ pub struct Resize {
     pub width_dip: f64,
     pub height_dip: f64,
 }
+/// One rectangle of a columns x rows grid over the primary monitor work area.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Place {
+    pub window: Window,
+    pub columns: u32,
+    pub rows: u32,
+    pub column: u32,
+    pub row: u32,
+    pub column_span: u32,
+    pub row_span: u32,
+}
+impl Place {
+    pub fn validate(&self) -> Result<()> {
+        let fits = |start: u32, span: u32, count: u32| span >= 1 && start.checked_add(span).is_some_and(|end| end <= count);
+        if !(1..=8).contains(&self.columns) || !(1..=8).contains(&self.rows) || !fits(self.column, self.column_span, self.columns) || !fits(self.row, self.row_span, self.rows) {
+            return Err(Error::new("invalid-params", "Grid cell outside supported bounds"));
+        }
+        Ok(())
+    }
+}
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Action {
