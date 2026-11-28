@@ -83,3 +83,13 @@ test('place_window reserves cells and sends the grid rectangle to the native bac
   assert.deepEqual(released.cells, []);
   assert.deepEqual(released.layout.freeAgentCells, [1, 2, 4, 5]);
 });
+
+test('MCP results carry layout, cells and fitted', () => {
+  const { callResult } = require('../vendor/azrael/window-control-mcp.cjs');
+  const parse = r => JSON.parse(callResult(r).content[0].text);
+  const listed = parse({ candidates: [{ windowId: 'w', appName: 'a.exe', title: 't', minimized: false, layout: { cells: [1, 4], workspaceName: 'A', isCurrentSession: true, extra: 1 } }], layout: { held: [{ cells: [1, 4, 9], workspaceName: 'A', isCurrentSession: false }], freeAgentCells: [2, 5] } });
+  assert.deepEqual(listed.candidates[0].layout, { cells: [1, 4], workspaceName: 'A', isCurrentSession: true });
+  assert.deepEqual(listed.layout, { grid: '3x2', numbering: '1-3 top row, 4-6 bottom row', userCells: [3, 6], held: [{ cells: [1, 4], workspaceName: 'A', isCurrentSession: false }], freeAgentCells: [2, 5] });
+  const placed = parse({ windowId: 'w', state: 'ready', cells: [2, 5], fitted: false, observationRequired: true });
+  assert.deepEqual([placed.cells, placed.fitted, placed.observationRequired], [[2, 5], false, true]);
+});
