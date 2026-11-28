@@ -69,6 +69,32 @@ function createWindowOwner({ backend, layoutGrid, authorize, approve, requestPer
   // time. Each thread remembers the layout it last saw, so results can report
   // a change (layoutChanged) and cell numbers chosen for an older grid size are
   // refused instead of landing in a different place.
+  // After an agent places its window, other windows that still lie over work
+  // cells (typically a maximized user window) are moved into the user priority
+  // cells. The user priority setting is the consent. Only ordinary app windows
+  // this thread may already control without a new approval are moved; windows
+  // with a cell reservation, another session's control lease, protected or
+  // minimized windows stay where they are. Failures leave the window alone.
+  async function tidyCoveringWindows(thread, raw, own) {
+    const area = raw?.workArea, g = layout.grid(), target = userRectangle(g), tidied = [];
+    if (!Array.isArray(raw) || !area || !target.length) return tidied;
+    const held = layout.claims(liveKeysOf(raw));
+    const heldKeys = new Set([...held.values()].map(r => r.window));
+    for (const item of raw) {
+      let w; try { w = descriptor(item); } catch { continue; }
+      if (same(w, own) || w.minimized || item.arrangeable !== true || heldKeys.has(layout.windowKey(w))) continue;
+      if (!coveredCells(item.bounds, area, g).length) continue;
+      if (observationAllowed && !mayExposeTitle(w, thread)) continue;
+      if (occupancyOf(w, thread).status !== 'available') continue;
+      try {
+        if (!await authorize({ ...w }, thread, { permission: 'control', operation: 'place_window' })) continue;
+        const result = await backend.request('place', { ...layout.rectangle(target, g), window: { ...w } });
+        if (!same(descriptor(result?.window || result), w)) continue;
+        tidied.push({ appName: (process.platform === 'win32' ? path.win32 : path).basename(w.executable), title: w.title, cells: target });
+      } catch { /* A window that refuses to move stays where it is. */ }
+    }
+    return tidied;
+  }
   const seenLayouts = new Map();
   const layoutKey = s => s.grid + '|' + s.userCells.join(',');
   function noteLayout(thread, summary) {
@@ -507,7 +533,7 @@ function createWindowOwner({ backend, layoutGrid, authorize, approve, requestPer
         }
         if (tool === 'place_window') {
           if (process.platform !== 'win32') throw windowError('unsupported_action', 'Window placement is available on Windows only', { actionExecuted: false });
-          const liveKeys = liveKeysOf(await backend.request('listWindows', {}));
+          const raw = await backend.request('listWindows', {}), liveKeys = liveKeysOf(raw);
           await guard(b, thread, generation);
           if (Array.isArray(args.cells) && !args.cells.length) { layout.releaseWindow(b.identity); const summary = layout.summary(thread, liveKeys); return { ...view(b), cells: [], layout: summary, ...noteLayout(thread, summary) }; }
           if (args.userArea === true) {
@@ -532,8 +558,9 @@ function createWindowOwner({ backend, layoutGrid, authorize, approve, requestPer
           try { placed = await request(b, thread, generation, 'place', rectangle); }
           catch (error) { if (error.mutationOutcome !== 'unknown') layout.restore({ session: thread, window: b.identity, previous, grid }); throw error; }
           b.observation = null; b.used = true;
+          const tidied = await tidyCoveringWindows(thread, raw, b.identity);
           const summary = layout.summary(thread, liveKeys);
-          return { ...view(b), cells, fitted: placed?.fitted === true, observationRequired: true, layout: summary, ...noteLayout(thread, summary) };
+          return { ...view(b), cells, fitted: placed?.fitted === true, observationRequired: true, layout: summary, ...noteLayout(thread, summary), ...(tidied.length ? { tidied } : {}) };
         }
         b.observation = null;
         const steps = tool === 'resize' ? [{ widthDip: args.widthDip, heightDip: args.heightDip }] : await locked(async () => { const entry = (await readMacros()).find(m => m.id === args.macroId); if (!entry) fail('Unknown macro'); return entry.steps; });

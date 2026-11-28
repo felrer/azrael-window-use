@@ -40,7 +40,7 @@ The read adjustment preserves bounded field retrieval and prevents a future host
 
 - `place_window` (with `window-layout.cjs`) moves a selected window into 3x2 grid cells of the primary work area and reserves those cells across Window Use hosts; the user cells are the user's area. The grid size and user cells come from the host through `layoutGrid` (default 3x2 with the right-most column). `list_windows` reports cell reservations and the grid. The native backend method is `place`.
 
-- `list_windows` marks unplaced app windows over work cells with `coversWorkCells`, and `place_window` `userArea: true` tidies such a window into the user priority cells; the guidance treats the user priority setting as consent.
+- `list_windows` marks unplaced app windows over work cells with `coversWorkCells`, `place_window` moves such windows into the user priority cells automatically after placing the agent's window (reported as `tidied`), and `userArea: true` moves one window there explicitly; the user priority setting is the consent.
 
 - A `switched_input` request the broker rejects before sending input (`invalid_params`, `invalid_request`, `unsupported_*`) returns `invalid_request` with the broker's reason instead of a fresh-observation error. The `press` description and broker message name the concrete modifier keys (160 left Shift, 162 left Ctrl).
 
