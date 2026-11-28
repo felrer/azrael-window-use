@@ -51,7 +51,7 @@ function layoutSettings(directory) {
   // Sets which cells of the current grid belong to the user.
   function saveUserCells(cells) {
     const current = read();
-    if (!validCells(cells, current.columns, current.rows)) throw fail('invalid_settings', '사용자 영역은 현재 격자 안의 칸이어야 하고, 작업 칸이 하나 이상 남아야 합니다.');
+    if (!validCells(cells, current.columns, current.rows)) throw fail('invalid_settings', '사용자 우선 칸은 현재 격자 안의 칸이어야 하고, 작업 칸이 하나 이상 남아야 합니다.');
     return write({ ...current, userCells: [...cells].sort((a, b) => a - b) });
   }
   function reset() { return write(normalize(DEFAULT_GRID)); }

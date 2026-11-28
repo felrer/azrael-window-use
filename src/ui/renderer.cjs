@@ -108,7 +108,7 @@
     head.append(controls);
     const preview = node('div', 'grid-preview');
     preview.setAttribute('role', 'group');
-    preview.setAttribute('aria-label', `가로 ${grid.columns}칸, 세로 ${grid.rows}칸 격자. 칸을 눌러 사용자 영역을 지정합니다.`);
+    preview.setAttribute('aria-label', `가로 ${grid.columns}칸, 세로 ${grid.rows}칸 격자. 칸을 눌러 사용자 우선 칸을 지정합니다.`);
     preview.style.gridTemplateColumns = `repeat(${grid.columns}, 1fr)`;
     preview.style.gridTemplateRows = `repeat(${grid.rows}, 1fr)`;
     for (let line = 0; line < grid.rows; line++) for (let column = 0; column < grid.columns; column++) {
@@ -118,15 +118,15 @@
       const cell = button('', () => { const next = new Set(userCells); if (user) next.delete(number); else next.add(number); command('setLayoutUserCells', { cells: [...next].sort((a, b) => a - b) }); }, user ? 'grid-cell user' : 'grid-cell');
       cell.disabled = pending || lastAgent;
       cell.setAttribute('aria-pressed', String(user));
-      cell.setAttribute('aria-label', `${number}번 칸, ${user ? '사용자 영역' : '작업 칸'}`);
-      cell.title = lastAgent ? '작업 칸이 하나 이상 있어야 합니다' : user ? '눌러서 작업 칸으로 바꾸기' : '눌러서 사용자 영역으로 지정';
+      cell.setAttribute('aria-label', `${number}번 칸, ${user ? '사용자 우선' : '작업 칸'}`);
+      cell.title = lastAgent ? '작업 칸이 하나 이상 있어야 합니다' : user ? '눌러서 작업 칸으로 바꾸기' : '눌러서 사용자 우선으로 지정';
       cell.append(node('span', 'cell-number', String(number)));
-      if (user) cell.append(node('span', 'cell-tag', '사용자'));
+      if (user) cell.append(node('span', 'cell-tag', '사용자 우선'));
       preview.append(cell);
     }
     const legend = node('div', 'grid-legend');
     const key = (className, text) => { const item = node('span', 'legend-item'); item.append(node('span', 'swatch ' + className), node('span', '', text)); return item; };
-    legend.append(key('agent', '작업 칸'), key('user', '사용자 영역'), node('span', 'legend-hint', '칸을 눌러 사용자 영역을 바꿉니다'));
+    legend.append(key('agent', '작업 칸'), key('user', '사용자 우선'));
     if (!isDefault) legend.append(button('기본값으로', () => command('resetLayout'), 'text-button'));
     const body = node('div', 'grid-body'); body.append(preview, legend);
     block.append(head, body);
