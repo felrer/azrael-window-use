@@ -80,7 +80,8 @@ class Broker {
     std::shared_ptr<Operation> operation;
     uint64_t humanApplicationInputs = 0;
     uint64_t processingStopGeneration = 0;
-    uint64_t handoffStarted = 0;
+    uint64_t handoffStarted = 0, lastRoutedActivity = 0;
+    static constexpr uint64_t routingIdleMs = 1000;
     std::deque<std::string> moves;
     std::deque<json> moveReplies;
     bool executingInput = false;
@@ -289,6 +290,7 @@ class Broker {
         if (!reservationOwned) return true;
         reservationOwned=false;
         const bool released=releaseHeld();
+        restoreUserAfterFailure();
         inputDrain=nullptr;
         // An unconfirmed drain keeps focus on the target for 2s instead of
         // risking keys landing in the restored window.
@@ -662,7 +664,29 @@ class Broker {
         ui.routing.pendingHuman.fetch_sub(1);
         if (!failureCode.empty()) diagnostic("WARN","human_gesture_skipped",failureCode);
     }
+    // Routing failed while the cursor was at a model position. The handoff
+    // cannot run any more, so put the cursor back where the user had it. This
+    // only moves the user's own cursor; it never clicks or types.
+    void restoreUserAfterFailure() {
+        if (!ui.routing.restorePending.load()) return;
+        if (std::any_of(heldButtons.begin(),heldButtons.end(),[](bool held) { return held; })) return;
+        ui.invoke([&] {
+            if (!ui.routing.restorePending.load()) return;
+            if (GetTickCount64()<=ui.routing.failedAt.load()+MouseRouting::restoreLimitMs)
+                SetCursorPos(ui.routing.userPosition.x,ui.routing.userPosition.y);
+            ui.routing.restorePending.store(false);
+        });
+    }
+    void sleepIfIdle() {
+        const auto& routing=ui.routing;
+        if (!signals.collaborationRequested.load() || routing.dormant.load() || !routing.requested.load()) return;
+        const bool failed=routing.phase.load()==MouseRouting::Phase::failed;
+        if (!failed && GetTickCount64()-lastRoutedActivity<=routingIdleMs) return;
+        { std::lock_guard<std::mutex> guard(queueMutex); if (!queue.empty()) return; }
+        ui.sleepCollaboration();
+    }
     void restoreUserIfIdle() {
+        restoreUserAfterFailure();
         if (!ui.routing.requested.load() || !ui.routing.enabled.load() || !ui.routing.capture.load() || ui.routing.pendingHuman.load()) { handoffStarted=0; return; }
         if (!handoffStarted) handoffStarted=GetTickCount64();
         if (GetTickCount64()-handoffStarted>200) { ui.routing.fail(MouseRouting::Fault::restoration); handoffStarted=0; return; }
@@ -802,7 +826,7 @@ class Broker {
             require(releaseHeld(),"cleanup_failed","Cannot change collaboration while synthetic cleanup is pending");
             const bool enabled=params.at("enabled").get<bool>();
             require(!enabled || !signals.explicitStop.load(),"stopped","Collaboration enable is superseded by a pending stop");
-            ui.collaboration(enabled);
+            ui.collaboration(enabled); lastRoutedActivity=GetTickCount64();
             if (!enabled) { discardQueue("revoked"); if (signals.stopGeneration.load()==processingStopGeneration) signals.explicitStop.store(false); }
             actionExecuted=true; return state();
         }
@@ -1095,7 +1119,16 @@ class Broker {
                     return;
                 }
             }
-            if (actuation(method)) { executingInput=true; awaitNativeHumanGesture(); }
+            if (actuation(method)) {
+                executingInput=true;
+                lastRoutedActivity=GetTickCount64();
+                if (ui.routing.dormant.load()) {
+                    ui.wakeCollaboration();
+                    // Physical input before interception was on is ordinary use.
+                    baseline=signals.epoch.load();
+                }
+                awaitNativeHumanGesture();
+            }
             auto result=dispatch(method,params,shutdown);
             // Keep the target in front between operations only on request: keepFocus
             // true holds 30s; omitted or false restores immediately.
@@ -1174,6 +1207,7 @@ class Broker {
             diagnostic("WARN","request_failed","invalid_request");
         }
         idleEpoch=signals.epoch.load();
+        if (!observationTurn) lastRoutedActivity=GetTickCount64();
     }
     void discardQueue(const char* code = "interrupted") {
         std::deque<InputTicket> discarded;
@@ -1223,8 +1257,9 @@ public:
             while (!shutdown && !signals.disconnected.load()) {
                 signals.brokerHeartbeat.store(GetTickCount64());
                 processMoves();
-                if (signals.explicitStop.load()) { releaseHeld(); if (ui.routing.requested.load()) ui.collaboration(false); }
+                if (signals.explicitStop.load()) { releaseHeld(); restoreUserAfterFailure(); if (ui.routing.requested.load() || ui.routing.dormant.load()) ui.collaboration(false); }
                 restoreUserIfIdle();
+                sleepIfIdle();
                 if (signals.emergency.exchange(false)) {
                     clear(); diagnostic("WARN","emergency_stop"); idleEpoch=signals.epoch.load();
                     discardQueue();
@@ -1238,7 +1273,7 @@ public:
                     if (queue.front().human && !queue.front().human->ready.load()) { ready.wait_for(guard,std::chrono::milliseconds(20)); continue; }
                     ticket=std::move(queue.front()); queue.pop_front();
                 }
-                if (ticket.human) executeHuman(ticket.human);
+                if (ticket.human) { executeHuman(ticket.human); lastRoutedActivity=GetTickCount64(); }
                 else handle(std::move(ticket),shutdown);
                 if (!observationTurn) { ui.endModel(); restoreUserIfIdle(); }
                 flushMoveReplies();

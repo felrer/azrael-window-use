@@ -8,7 +8,7 @@ namespace mp {
 // prevent its heartbeat watchdog from restoring the desktop cursor.
 class SystemCursor {
     struct alignas(8) Shared {
-        volatile LONG command = 0, hidden = 0, error = 0, supported = 0, recovered = 0;
+        volatile LONG command = 0, hidden = 0, error = 0, supported = 0, recovered = 0, leased = 0;
         alignas(8) volatile LONG64 heartbeat = 0;
     };
     Handle mapping, request, ack, child;
@@ -78,8 +78,10 @@ class SystemCursor {
         CloseHandle(process.hThread); child=Handle(process.hProcess);
         if (waitAck(1000)!=WAIT_OBJECT_0+1) { localError=ERROR_TIMEOUT; return false; }
         localError=static_cast<DWORD>(read(shared->error));
-        return !localError && read(shared->supported);
+        return guardStarted=!localError && read(shared->supported);
     }
+    bool guardStarted = false;
+    uint64_t lastLeaseAttempt = 0;
 public:
     std::function<void()> waitTick;
     SystemCursor()=default;
@@ -89,8 +91,21 @@ public:
     // lease (or this guard never became ready) nothing was hidden, so input
     // continues with the system cursor visible instead of failing.
     bool skipped = false;
+    // The desktop-wide lease is held only while this broker replaces the
+    // cursor, so a busy lease is retried instead of being skipped for good.
+    bool acquire() {
+        if (!start()) { skipped = !(shared && read(shared->hidden)); return false; }
+        if (read(shared->error)) { skipped=false; return false; }
+        if (read(shared->leased)) { skipped=false; return true; }
+        const auto now=GetTickCount64();
+        if (lastLeaseAttempt && now-lastLeaseAttempt<250) return false;
+        lastLeaseAttempt=now;
+        if (!exchange(3)) { skipped=false; return false; }
+        skipped=!read(shared->leased);
+        return !skipped;
+    }
     bool hide() {
-        if (!start()) { skipped = !(shared && read(shared->hidden)); return skipped; }
+        if (!acquire()) return skipped;
         // The acknowledged mode is stable until we request a transition.
         // Health remains checked without waiting; this is not a measurement of
         // the compositor or protection against another app changing visibility.
@@ -99,10 +114,11 @@ public:
         return exchange(1);
     }
     bool show() {
-        if (skipped) return true;
-        if (!shared || !child.value) return !localError;
+        skipped=false; lastLeaseAttempt=0;
+        // Without a started guard nothing was hidden by this broker.
+        if (!guardStarted) return true;
         if (WaitForSingleObject(child.value,0)==WAIT_OBJECT_0) return !read(shared->hidden) && !read(shared->error);
-        if (!read(shared->hidden) && !localError && !read(shared->error)) return true;
+        if (!read(shared->hidden) && !read(shared->leased) && !localError && !read(shared->error)) return true;
         return exchange(0);
     }
     void tick() {
@@ -115,7 +131,7 @@ public:
             {"hidden",shared && read(shared->hidden)!=0},{"restorePending",shared && read(shared->hidden)!=0 && error!=0},
             {"lastError",error ? "win32_"+std::to_string(error) : ""},
             {"guardReady",child.value && WaitForSingleObject(child.value,0)==WAIT_TIMEOUT && !error},
-            {"recovered",shared && read(shared->recovered)!=0},{"skipped",skipped}};
+            {"recovered",shared && read(shared->recovered)!=0},{"leased",shared && read(shared->leased)!=0},{"skipped",skipped}};
     }
     bool stop() {
         bool ok=true;
@@ -190,7 +206,7 @@ public:
             // Another live broker's guard holds the exclusive desktop lease, so
             // this lifecycle cannot be exercised here; the skip path itself works.
             if (normal.skipped) {
-                if (!normal.show() || !normal.shared || read(normal.shared->error)!=ERROR_BUSY) return 20;
+                if (!normal.show() || !normal.shared || read(normal.shared->error)) return 20;
                 std::fputs("{\"level\":\"WARN\",\"event\":\"cursor_guard_selftest_skipped\",\"reason\":\"desktop_lease_held_by_another_process\"}\n",stderr);
                 return 0;
             }
@@ -198,8 +214,18 @@ public:
             for (unsigned repeat=0;repeat<100;++repeat) if (!normal.hide()) return 18;
             if (normal.visibilityCommands!=commands) return 19;
             SystemCursor competing;
-            if (!competing.hide() || !competing.skipped || !competing.show() || !competing.shared || read(competing.shared->error)!=ERROR_BUSY) return 11;
-            if (!normal.show() || !normal.hide() || !normal.stop()) return 12;
+            if (!competing.hide() || !competing.skipped || !competing.shared || read(competing.shared->error) || read(competing.shared->leased)) return 11;
+            // Showing releases the lease; the waiting guard can then take it and
+            // the first one is skipped until it is released again.
+            if (!normal.show() || read(normal.shared->leased)) return 12;
+            Sleep(300); normal.tick(); competing.tick();
+            if (!competing.hide() || competing.skipped || !read(competing.shared->hidden)) return 21;
+            if (!normal.hide() || !normal.skipped) return 22;
+            // A guard without the lease must not change the holder's state.
+            if (!normal.stop()) return 23;
+            competing.tick();
+            if (!read(competing.shared->hidden) || !read(competing.shared->leased)) return 25;
+            if (!competing.show() || read(competing.shared->leased) || !competing.stop()) return 24;
         }
         {
             SystemCursor stalled;
@@ -242,10 +268,16 @@ public:
         // Local is session-scoped; desktop identity further limits the lease.
         const std::wstring name=L"Local\\AzraelSwitchedSystemCursor-"+std::to_wstring(session)+L"-"+objectName(GetThreadDesktop(GetCurrentThreadId()));
         Handle lease(CreateMutexW(nullptr,FALSE,name.c_str()));
-        const DWORD acquired=lease.value ? WaitForSingleObject(lease.value,0) : WAIT_FAILED;
-        if (acquired!=WAIT_OBJECT_0 && acquired!=WAIT_ABANDONED) {
-            InterlockedExchange(&state->error,ERROR_BUSY); SetEvent(ackEvent.value); UnmapViewOfFile(state); return 3;
-        }
+        if (!lease.value) { InterlockedExchange(&state->error,static_cast<LONG>(failure())); SetEvent(ackEvent.value); UnmapViewOfFile(state); return 3; }
+        bool leased=false, abandoned=false;
+        auto take=[&] {
+            if (leased) return true;
+            const DWORD acquired=WaitForSingleObject(lease.value,0);
+            abandoned=acquired==WAIT_ABANDONED;
+            leased=abandoned || acquired==WAIT_OBJECT_0;
+            InterlockedExchange(&state->leased,leased ? 1 : 0); return leased;
+        };
+        auto drop=[&] { if (leased) { ReleaseMutex(lease.value); leased=false; InterlockedExchange(&state->leased,0); } };
         bool initialized=MagInitialize()!=FALSE;
         DWORD error=initialized ? 0 : failure();
         auto visibility=[&](bool show) {
@@ -254,8 +286,13 @@ public:
         };
         if (initialized) {
             InterlockedExchange(&state->supported,1);
-            if (!visibility(true)) error=static_cast<DWORD>(read(state->error));
-            if (acquired==WAIT_ABANDONED && !error) InterlockedExchange(&state->recovered,1);
+            // Recover a cursor left hidden by a dead holder. A live holder's
+            // visibility is not touched.
+            if (take()) {
+                if (!visibility(true)) error=static_cast<DWORD>(read(state->error));
+                if (abandoned && !error) InterlockedExchange(&state->recovered,1);
+                drop();
+            }
         }
         InterlockedExchange(&state->error,static_cast<LONG>(error)); SetEvent(ackEvent.value);
         if (!error) {
@@ -268,19 +305,23 @@ public:
                 }
                 if (waited==WAIT_OBJECT_0+1) {
                     const LONG command=read(state->command);
-                    if (command<0 || command>2) { InterlockedExchange(&state->error,ERROR_INVALID_DATA); SetEvent(ackEvent.value); break; }
-                    const bool ok=visibility(command!=1); SetEvent(ackEvent.value);
+                    if (command<0 || command>3) { InterlockedExchange(&state->error,ERROR_INVALID_DATA); SetEvent(ackEvent.value); break; }
+                    bool ok=true;
+                    if (command==3) { if (take() && abandoned) ok=visibility(true); }
+                    else if (command==1) { if (take()) ok=visibility(false); }
+                    else if (leased) { ok=visibility(true); if (ok) drop(); }
+                    SetEvent(ackEvent.value);
                     if (!ok || command==2) break;
                 }
             }
         }
         if (initialized) {
             // Retry show on an API failure, never substitute cursor-theme edits.
-            for (unsigned retry=0;retry<3;++retry) if (visibility(true)) break;
+            if (leased) for (unsigned retry=0;retry<3;++retry) if (visibility(true)) break;
             if (!MagUninitialize() && !read(state->error)) InterlockedExchange(&state->error,static_cast<LONG>(failure()));
         }
         const int result=read(state->error) ? 4 : 0;
-        ReleaseMutex(lease.value); UnmapViewOfFile(state); return result;
+        drop(); UnmapViewOfFile(state); return result;
     }
 };
 } // namespace mp

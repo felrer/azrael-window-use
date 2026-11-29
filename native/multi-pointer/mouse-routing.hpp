@@ -28,8 +28,21 @@ public:
     std::atomic<Phase> phase{Phase::off};
     std::atomic<Fault> fault{Fault::none};
     std::atomic<bool> requested{false}, enabled{false}, capture{false}, modelActive{false};
+    // Collaboration stays requested but interception is off between operations.
+    std::atomic<bool> dormant{false};
+    // Routing failed while the OS cursor was at a model position: the user's
+    // last logical position is kept until the broker puts the cursor back.
+    std::atomic<bool> restorePending{false};
+    std::atomic<uint64_t> failedAt{0};
+    static constexpr uint64_t restoreLimitMs=1500;
     std::atomic<uint64_t> rawPackets{0}, suppressed{0}, faults{0};
     std::atomic<uint64_t> lastSuppressedTick{0}, firstUnmatchedTick{0}, rawWithoutHookTick{0};
+    // One RAW packet slightly after the last hook motion is ordinary at the end
+    // of a slow movement. Only sustained RAW motion without any hook motion
+    // means the low-level hook stopped seeing physical input.
+    unsigned rawWithoutHookCount=0; // UI-thread state
+    static constexpr unsigned hookLostPackets=4;
+    static constexpr uint64_t hookLostMs=100;
     std::atomic<DWORD> lastSuppressedTime{0};
     std::atomic<DWORD> lastSuppressedMotionTime{0}, lastPhysicalRawMotionTime{0};
     std::atomic<bool> physicalRawMotionSeen{false};
@@ -202,7 +215,11 @@ public:
     void fail(Fault value) {
         if (!requested.load()) return;
         auto previous=phase.load();
-        if (previous==Phase::failed || !phase.compare_exchange_strong(previous,Phase::failed)) return;
+        if (previous==Phase::failed) return;
+        // Published before the phase so the UI timer cannot replace the kept
+        // position with the model cursor first.
+        if (capture.load()) { failedAt.store(GetTickCount64()); restorePending.store(true); }
+        if (!phase.compare_exchange_strong(previous,Phase::failed)) return;
         fault.store(value); faults.fetch_add(1); enabled.store(false); capture.store(false);
     }
     // Hook-safe subset: only lock-free state changes; recording is UI-thread
@@ -217,7 +234,7 @@ public:
         if (message==WM_MOUSEMOVE) {
             lastSuppressedMotionTime.store(event.time);
             if (physicalRawMotionSeen.load() && static_cast<int32_t>(lastPhysicalRawMotionTime.load()-event.time)>=0) {
-                firstUnmatchedTick.store(0); rawWithoutHookTick.store(0);
+                firstUnmatchedTick.store(0); rawWithoutHookTick.store(0); rawWithoutHookCount=0;
             } else {
                 uint64_t zero=0; firstUnmatchedTick.compare_exchange_strong(zero,GetTickCount64());
             }
@@ -225,7 +242,7 @@ public:
         return true;
     }
     void enable(HWND window) {
-        disable(); controller=window; requested.store(true); fault.store(Fault::none);
+        disable(); dormant.store(false); controller=window; requested.store(true); fault.store(Fault::none);
         allowedInitialArrivals=0; rejectedDeviceChanges=0; hasDeviceChange=false; hasRawSample=false;
         restorationReason="not_attempted";
         hasHumanSubmission=false; physicalRawMotionSeen.store(false);
@@ -242,6 +259,7 @@ public:
     }
     void disable() {
         requested.store(false); enabled.store(false); capture.store(false); modelActive.store(false); phase.store(Phase::off);
+        restorePending.store(false);
         fault.store(Fault::none);
         if (recording) { recording->failure="collaboration_disabled"; recording->aborted.store(true); recording->ready.store(true); recording.reset(); }
         if (controller) { RAWINPUTDEVICE remove{0x01,0x02,RIDEV_REMOVE,nullptr}; RegisterRawInputDevices(&remove,1,sizeof(remove)); }
@@ -326,8 +344,7 @@ public:
             const int w=GetSystemMetrics(SM_CXVIRTUALSCREEN),h=GetSystemMetrics(SM_CYVIRTUALSCREEN);
             userPosition.x=static_cast<LONG>(std::clamp<int64_t>(static_cast<int64_t>(userPosition.x)+mouse.lLastX,x,static_cast<int64_t>(x)+w-1));
             userPosition.y=static_cast<LONG>(std::clamp<int64_t>(static_cast<int64_t>(userPosition.y)+mouse.lLastY,y,static_cast<int64_t>(y)+h-1));
-            if (static_cast<int32_t>(time-lastSuppressedMotionTime.load())>20) { uint64_t zero=0; rawWithoutHookTick.compare_exchange_strong(zero,now); }
-            else rawWithoutHookTick.store(0);
+            observeRawMotion(time,now);
             if (recording && now-lastPathSample>=16) {
                 if (recording->path.size()>=127) { fail(Fault::gestureTooLong); return; }
                 recording->path.push_back(userPosition); lastPathSample=now;
@@ -358,6 +375,11 @@ public:
             }
         } catch (const Failure&) { fail(Fault::unsupportedTarget); }
     }
+    void observeRawMotion(DWORD time,uint64_t now) {
+        if (static_cast<int32_t>(time-lastSuppressedMotionTime.load())<=20) { rawWithoutHookTick.store(0); rawWithoutHookCount=0; return; }
+        uint64_t zero=0; rawWithoutHookTick.compare_exchange_strong(zero,now);
+        if (++rawWithoutHookCount>=hookLostPackets && now-rawWithoutHookTick.load()>=hookLostMs) fail(Fault::hookLost);
+    }
     void tick(uint64_t now=GetTickCount64()) {
         if (requested.load() && phase.load()!=Phase::failed) for (auto& pending : pendingOwnRaw)
             if (pending.active && now-pending.observedTick>=20) {
@@ -370,7 +392,6 @@ public:
             intent->aborted.store(true); intent->ready.store(true); fail(Fault::staleIntent);
         }
         if (capture.load() && firstUnmatchedTick.load() && now-firstUnmatchedTick.load()>40) fail(Fault::rawLost);
-        if (capture.load() && rawWithoutHookTick.load() && now-rawWithoutHookTick.load()>20) fail(Fault::hookLost);
         if (capture.load() && !modelActive.load() && !pendingHuman.load() && !recording) {
             if (!idleCaptureStarted) idleCaptureStarted=now;
             else if (now-idleCaptureStarted>250) fail(Fault::restoration);
@@ -378,7 +399,8 @@ public:
         if (phase.load()==Phase::failed && recording) {
             recording->failure=faultName(fault.load()); recording->aborted.store(true); recording->ready.store(true); recording.reset();
         }
-        if ((phase.load()==Phase::ready && !capture.load()) || phase.load()==Phase::failed) syncUserCursor("idle_timer_sync");
+        if (restorePending.load() && now>failedAt.load()+restoreLimitMs) restorePending.store(false);
+        if ((phase.load()==Phase::ready && !capture.load()) || (phase.load()==Phase::failed && !restorePending.load())) syncUserCursor("idle_timer_sync");
     }
     bool hasWaitingHuman() const {
         for (const auto& entry : humanIntents) if (auto intent=entry.lock())
@@ -391,7 +413,9 @@ public:
         if (!capture.load()) syncUserCursor("model_begin_sync");
         userAtModelStart=userPosition;
         lastModelCursor=userPosition;
-        modelActive.store(true); capture.store(true); firstUnmatchedTick.store(0); rawWithoutHookTick.store(0);
+        modelActive.store(true); capture.store(true); firstUnmatchedTick.store(0); rawWithoutHookTick.store(0); rawWithoutHookCount=0;
+        // Motion suppressed in an earlier operation says nothing about this one.
+        lastSuppressedMotionTime.store(GetTickCount());
         observeCursorBoundary("model_begin");
         idleCaptureStarted=0;
     }
@@ -434,7 +458,7 @@ public:
             }
             diagnostics["lastRaw"]["receiptMismatches"]=std::move(samples);
         }
-        return {{"requested",requested.load()},{"enabled",enabled.load()},{"capability_pending",false},
+        return {{"requested",requested.load() || dormant.load()},{"enabled",enabled.load()},{"dormant",dormant.load()},{"capability_pending",false},
             {"cursorTrace",std::move(cursorTrace)},
             {"userAtModelStart",{{"x",userAtModelStart.x},{"y",userAtModelStart.y}}},
             {"lastHumanSubmission",hasHumanSubmission?json{{"x",lastHumanSubmission.x},{"y",lastHumanSubmission.y}}:json(nullptr)},

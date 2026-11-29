@@ -212,7 +212,7 @@ class Ui {
                     instance->routing.fail(MouseRouting::Fault::foreignInjection);
                 s.observeForeign(Signals::ForeignKind::mouse, static_cast<UINT>(wp), e.time,
                     (e.flags & LLMHF_INJECTED) != 0, (e.flags & LLMHF_LOWER_IL_INJECTED) != 0, e.dwExtraInfo, e.pt,
-                    (e.flags&LLMHF_INJECTED)!=0 || (!routed && !instance->routing.enabled.load()));
+                    (e.flags&LLMHF_INJECTED)!=0 || (!routed && !instance->routing.enabled.load() && !instance->routing.dormant.load()));
                 if (!(e.flags & LLMHF_INJECTED)) {
                     int vk = 0; bool down = false;
                     switch (wp) {
@@ -387,13 +387,22 @@ public:
             routing.phase.load()==MouseRouting::Phase::ready &&
             !signals.explicitStop.load() && !signals.disconnected.load() && !signals.emergency.load();
         const auto user=overlays.find("@user");
-        const bool userVisible=user!=overlays.end() && user->second->replacementReady && user->second->rendered && IsWindowVisible(user->second->hwnd);
-        if (ready && !userVisible) routing.fail(MouseRouting::Fault::restoration);
-        // Pointer visibility follows the cooperative mode, not an individual
-        // model gesture. Never hide before its replacement overlay is visible.
-        const bool hide=ready && userVisible;
+        const bool userReady=user!=overlays.end() && user->second->replacementReady && user->second->rendered;
+        if (ready && !userReady) routing.fail(MouseRouting::Fault::restoration);
+        // The replacement and the system cursor are never shown together. The
+        // replacement appears only once this broker holds the cursor lease, and
+        // it goes away as soon as routing is not ready. Never hide the system
+        // cursor before its replacement overlay is visible.
         const LONG previousPhase=inputSafety.setPhase(1);
-        const bool ok=hide ? systemCursor.hide() : systemCursor.show();
+        bool ok=false;
+        if (ready && userReady && systemCursor.acquire()) {
+            const HWND overlay=user->second->hwnd;
+            if (!IsWindowVisible(overlay)) ShowWindow(overlay,SW_SHOWNOACTIVATE);
+            ok=IsWindowVisible(overlay) && systemCursor.hide();
+        } else {
+            ok=ready && userReady ? systemCursor.skipped : systemCursor.show();
+            if (user!=overlays.end() && IsWindowVisible(user->second->hwnd)) ShowWindow(user->second->hwnd,SW_HIDE);
+        }
         inputSafety.setPhase(previousPhase);
         if (!ok && signals.collaborationRequested.load()) routing.fail(MouseRouting::Fault::restoration);
         return ok;
@@ -488,7 +497,8 @@ public:
             o->hwnd=makeOverlay(p);
             require(o->hwnd != nullptr, "overlay", "Cannot create cursor overlay");
             require(render(*o,GetTickCount64(),true),"overlay","Cannot render alpha cursor overlay");
-            ShowWindow(o->hwnd, SW_SHOWNOACTIVATE);
+            // The user replacement is shown by syncSystemCursor with the lease.
+            if (!o->userPointer) ShowWindow(o->hwnd, SW_SHOWNOACTIVATE);
             overlays.emplace(id, std::move(o));
         });
         return assigned;
@@ -533,20 +543,46 @@ public:
     void collaboration(bool enabled) {
         invoke([&] {
             signals.collaborationRequested.store(enabled);
-            if (enabled) {
-                routing.enable(controller);
-                if (!overlays.count("@user")) create("@user",routing.userPosition,RGB(255,255,255));
-                // Publish the replacement cursor and its guard synchronously;
-                // no physical event or later timer completes initialization.
-                refreshUserOverlay();
-                if (routing.enabled.load()) require(syncSystemCursor(),"cursor_visibility","Cannot initialize the user cursor guard");
-            } else { routing.disable(); require(syncSystemCursor(),"cursor_visibility","System cursor restoration failed"); remove("@user"); }
+            if (enabled) activateRouting();
+            else {
+                routing.dormant.store(false); routing.disable();
+                const bool restored=syncSystemCursor(); overlays.erase("@user");
+                require(restored,"cursor_visibility","System cursor restoration failed");
+            }
+        });
+    }
+    void activateRouting() {
+        // A previous activation must not leave its overlay at an old position.
+        overlays.erase("@user");
+        routing.enable(controller);
+        create("@user",routing.userPosition,RGB(255,255,255));
+        // Publish the replacement cursor and its guard synchronously;
+        // no physical event or later timer completes initialization.
+        refreshUserOverlay();
+        if (routing.enabled.load()) require(syncSystemCursor(),"cursor_visibility","Cannot initialize the user cursor guard");
+    }
+    // Between operations the user gets the real cursor back and the desktop
+    // cursor lease is free for other brokers. Collaboration remains requested.
+    void sleepCollaboration() {
+        invoke([&] {
+            if (!signals.collaborationRequested.load() || routing.dormant.load() || routing.capture.load() || routing.modelActive.load() ||
+                routing.pendingHuman.load() || routing.recording || routing.restorePending.load()) return;
+            routing.disable(); routing.dormant.store(true);
+            // If showing fails, the independent guard recovers the cursor.
+            syncSystemCursor(); overlays.erase("@user");
+        });
+    }
+    void wakeCollaboration() {
+        invoke([&] {
+            if (!routing.dormant.load()) return;
+            require(!signals.explicitStop.load() && !signals.emergency.load() && !signals.disconnected.load(),"stopped","Collaboration resume is superseded by a stop");
+            activateRouting();
         });
     }
     json collaborationState() {
         json result; invoke([&] { result=routing.status(); result["systemCursor"]=systemCursor.status(); result["inputSafety"]=inputSafety.status(); }); return result;
     }
-    void clear() { invoke([&] { finishDeferredRestore(); routing.disable(); signals.collaborationRequested.store(false); const bool restored=syncSystemCursor(); overlays.clear(); retiring.clear(); require(restored,"cursor_visibility","System cursor restoration failed"); }); }
+    void clear() { invoke([&] { finishDeferredRestore(); routing.dormant.store(false); routing.disable(); signals.collaborationRequested.store(false); const bool restored=syncSystemCursor(); overlays.clear(); retiring.clear(); require(restored,"cursor_visibility","System cursor restoration failed"); }); }
     void close() { PostMessageW(controller, WM_CLOSE, 0, 0); }
     int loop() { MSG msg{}; int r = 0; while ((r = GetMessageW(&msg, nullptr, 0, 0)) > 0) { TranslateMessage(&msg); DispatchMessageW(&msg); } return r < 0 ? 1 : 0; }
     ~Ui() {
