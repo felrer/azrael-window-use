@@ -167,6 +167,13 @@ The native process starts with collaboration off; the public adapter enables it
 by default for each real input session. `collaboration({enabled:true})` snapshots
 mouse devices, registers only this EXE for Raw Input using `RIDEV_INPUTSINK`, and
 initializes the white, dark-outlined `사용자` overlay and system-cursor guard.
+Interception covers operations only: one second after the last operation, or at
+once after a routing failure outside an operation, the broker unregisters Raw
+Input, removes the user overlay, shows the system cursor and releases the cursor
+lease (`dormant:true,enabled:false,phase:"off"`). Collaboration stays requested,
+and the next actuation initializes routing again before it sends input. Explicit
+disable, Stop and shutdown end it as before. Idle device changes, side buttons or
+another process's injected input therefore no longer fail a waiting broker.
 Successful initialization returns `requested:true,enabled:true,phase:"ready"`
 without waiting for physical mouse or keyboard events. There are no
 `awaiting_relative_motion` or `probing_suppressed_raw` states, startup suppression
@@ -270,8 +277,10 @@ absolute mice, touch/pen, horizontal wheel and multiple-button gestures are not
 accepted as verified collaboration. Native idle input remains available for those
 operations. On turn completion the broker restores the latest user position only
 over a freshly verified same-user, non-higher-integrity default-desktop process;
-unsafe or failed restoration fails open and may leave the OS cursor at its last
-model position. Handback retries only while revalidating the latest user position,
+unsafe or failed restoration fails open. If routing fails while the cursor is at a
+model position, the last logical user position is kept for at most 1500ms and the
+broker moves the cursor back there with `SetCursorPos` after its held buttons are
+released. This moves only the user's cursor and sends no click or key. Handback retries only while revalidating the latest user position,
 for at most 200ms of cooperative handback time; it does not retain an input lease
 indefinitely while the model is idle.
 
@@ -290,7 +299,9 @@ clicked content), so browser content windows and single-HWND apps are accepted.
 IME composition itself remains shared and unvirtualized. Foreign
 injection, unsupported devices/targets, mouse queue overflow and missing Raw Input fail
 open in the same way. Own tagged input must be observed by its hook within 20ms;
-unmatched suppressed/raw motion has bounded watchdog checks. A silently removed
+unmatched suppressed/raw motion has bounded watchdog checks. RAW motion without
+hook motion fails routing only when sustained (at least 4 packets over 100ms); one
+late packet at the end of a slow movement is ordinary. A silently removed
 hook can leak input before its loss is detected; this EXE has no driver-level
 guarantee. Other apps consuming Raw Input can receive raw data despite legacy-hook
 suppression, and their registrations cannot be reliably inferred here. Such app
@@ -398,8 +409,10 @@ scheduling can add latency. Successful SendInput remains delivery evidence only.
 
 During initialized mouse cooperation, a separate same-executable guard hides the
 system cursor using `MagShowSystemCursor`; logical user/model overlays remain
-visible. Hiding follows the ready cooperative mode, including idle periods,
-and requires a visible replacement user overlay. Failed initialization or a missing user
+visible. Hiding lasts while routing is active and requires a visible replacement
+user overlay. The replacement and the system cursor are not shown together: the
+replacement is shown only with the cursor lease and is hidden as soon as routing
+is not ready. Failed initialization or a missing user
 overlay does not hide the native pointer. The broker waits for the initial hide
 acknowledgment before positional input. Subsequent health checks are nonblocking;
 unchanged acknowledged visibility does not issue another guard command. The
@@ -417,8 +430,10 @@ target process are modified. Legacy collaboration-OFF input is unchanged.
 `guardReady`, `lastError` and `skipped`. Hiding is visual only: when another
 broker's guard holds the exclusive session/desktop lease, or this guard does not
 become ready, nothing is hidden, `skipped` is true and cooperative input
-continues with the system cursor visible. No other cursor-hiding mechanism is
-substituted. The guard holds its lease until broker destruction after first use.
+continues without a replacement overlay. The lease is taken for active routing,
+released when the cursor is shown, and retried every 250ms while another broker
+holds it. A guard without the lease never changes cursor visibility. No other
+cursor-hiding mechanism is substituted.
 Whole-process-tree termination or a hung visibility API can prevent recovery;
 the independent guard must remain runnable. Visibility does not establish input
 isolation or fix coordinate jumps. Native API/lifecycle checks and real desktop
