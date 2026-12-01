@@ -9,19 +9,19 @@ const native=require('../vendor/azrael/multi-pointer-mcp.cjs');
 const {switchedMetadata}=require('../vendor/azrael/window-control-errors.cjs');
 const sha=bytes=>createHash('sha256').update(bytes).digest('hex');
 const target={hwnd:'1234',pid:123,processCreated:'abcd',executable:'C:\\Fixture\\fixture.exe'};
-function fixture(t) {
+function fixture(t,options={}) {
   const root=path.resolve(__dirname,'../artifacts/verification/unit');fs.mkdirSync(root,{recursive:true});
   const directory=fs.mkdtempSync(path.join(root,'default-mode-')),runtime=path.join(directory,'runtime');fs.mkdirSync(runtime);
   const files=['azrael-multi-pointer.exe','THIRD_PARTY_NOTICES.md'].map(name=>{const bytes=Buffer.from('non-executable test fixture '+name);fs.writeFileSync(path.join(runtime,name),bytes);return {path:name,bytes:bytes.length,sha256:sha(bytes)};});
   const manifest=JSON.stringify({schema:1,kind:'azrael-multi-pointer',platform:'win32',arch:'x64',sourceSha256:'b'.repeat(64),files});
   fs.writeFileSync(path.join(runtime,'manifest.json'),manifest);
-  const calls=[],diagnostics=[];let failure,failureDetails={},response={},failurePartial={},stopped={terminationVerified:true,exitCode:0,signal:null};
-  const provider=createSwitchedInputProvider({directory:runtime,manifestSha256:sha(manifest),modulePath:path.resolve(__dirname,'../vendor/azrael/multi-pointer-mcp.cjs')},{stateDirectory:path.join(directory,'state'),platform:'win32',arch:'x64',onDiagnostic:d=>diagnostics.push(d),createNativeBroker:()=>({
+  const calls=[],closes=[],diagnostics=[];let failure,failureDetails={},response={},failurePartial={},stopped={terminationVerified:true,exitCode:0,signal:null};
+  const provider=createSwitchedInputProvider({directory:runtime,manifestSha256:sha(manifest),modulePath:path.resolve(__dirname,'../vendor/azrael/multi-pointer-mcp.cjs')},{stateDirectory:path.join(directory,'state'),platform:'win32',arch:'x64',...options,onDiagnostic:d=>diagnostics.push(d),createNativeBroker:()=>({
     async call(method,args){calls.push({method,args});if(failure===method){failure=undefined;throw Object.assign(Error('fixture failure'),{details:{code:'collaboration_failed',actionExecuted:false,partial:failurePartial,...failureDetails,brokerDiagnostic:{event:'window_use.broker_failure',pid:12345,stage:'operation',method,nativeCode:'collaboration_failed'}}});}return response;},
-    async close(){return stopped;}
+    async close(){closes.push(1);return stopped;}
   })});
   t.after(async()=>{await provider.dispose();fs.rmSync(directory,{recursive:true});assert.equal(fs.existsSync(directory),false);});
-  return {provider,calls,diagnostics,directory,runtime,setStopped:value=>stopped=value,failNext:(method,partial={},details={})=>{failure=method;failurePartial=partial;failureDetails=details;},respond:value=>response=value};
+  return {provider,calls,closes,diagnostics,directory,runtime,setStopped:value=>stopped=value,failNext:(method,partial={},details={})=>{failure=method;failurePartial=partial;failureDetails=details;},respond:value=>response=value};
 }
 
 // Retained: simplifying close into a single "failed" bit loses startup evidence
@@ -239,4 +239,35 @@ test('typing by the user defers input without sending anything',async t=>{
   const f=fixture(t);
   f.failNext('click',{},{code:'user_typing',message:'The user is typing'});
   await assert.rejects(f.provider.input('thread',target,{action:'click',button:'left',x:10,y:20}),e=>e.code==='window_busy'&&e.nativeCode==='user_typing'&&e.actionExecuted===false&&e.mutationOutcome===undefined&&e.recovery==='observe_again');
+});
+
+// Retained: a session that keeps its broker forever leaves its cursor on screen
+// and its Agent number unavailable to other sessions.
+test('an unused session releases its broker and the next input starts a new one',async t=>{
+  const f=fixture(t,{idleReleaseMs:60}),click={action:'click',button:'left',x:10,y:20};
+  const wait=ms=>new Promise(r=>setTimeout(r,ms)),methods=()=>f.calls.map(c=>c.method);
+  await f.provider.input('thread',target,click);
+  await wait(30);await f.provider.input('thread',target,click);await wait(40);
+  assert.equal(f.closes.length,0,'use restarts the idle period');
+  await wait(120);
+  assert.equal(f.closes.length,1);
+  f.calls.length=0;
+  await f.provider.input('thread',target,click);
+  assert.deepEqual(methods(),['collaboration','create_pointer','click']);
+  // An explicit opt-out survives the idle release.
+  await f.provider.input('thread',target,{action:'collaboration',enabled:false});await wait(150);
+  assert.equal(f.closes.length,2);f.calls.length=0;
+  await f.provider.input('thread',target,click);
+  assert.deepEqual(methods(),['create_pointer','click']);
+  // An operation that is still running is never released.
+  await f.provider.release('thread');f.calls.length=f.closes.length=0;
+  let finish;const guard=async()=>{if(methods().includes('click')&&!finish)await new Promise(r=>finish=r);};
+  const running=f.provider.input('thread',target,click,guard);
+  while(!finish)await wait(5);
+  await wait(150);assert.equal(f.closes.length,0);
+  finish();await running;
+  // A cursor shown only for element actions is released as well.
+  await f.provider.release('thread');f.closes.length=0;
+  await f.provider.visualize('thread',target,{x:1,y:2,phase:'idle'});await wait(150);
+  assert.equal(f.closes.length,1);
 });

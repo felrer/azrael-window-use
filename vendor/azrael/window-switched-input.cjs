@@ -5,6 +5,8 @@ const path = require('node:path');
 const { createHash } = require('node:crypto');
 const native = require('./multi-pointer-mcp.cjs');
 const { windowError, switchedMetadata } = require('./window-control-errors.cjs');
+// An unused session gives up its process, cursor overlay and Agent number.
+const IDLE_RELEASE_MS = 5 * 60 * 1000;
 const ACTIONS = new Set(['status', 'collaboration', 'move', 'click', 'drag', 'scroll', 'press', 'text', 'batch']);
 const ACTUATION = new Set(['click', 'drag', 'scroll', 'press', 'text', 'batch']);
 const sha = bytes => createHash('sha256').update(bytes).digest('hex');
@@ -105,9 +107,9 @@ function unchanged(file, expected, directory) {
   const now = fileIdentity(file);
   if (now.dev !== expected.dev || now.ino !== expected.ino) throw Error('Switched input session path identity changed');
 }
-function createSwitchedInputProvider(declaration, { stateDirectory, createNativeBroker = native.createBroker, platform = process.platform, arch = process.arch, onDiagnostic = () => {} } = {}) {
+function createSwitchedInputProvider(declaration, { stateDirectory, createNativeBroker = native.createBroker, platform = process.platform, arch = process.arch, idleReleaseMs = IDLE_RELEASE_MS, onDiagnostic = () => {} } = {}) {
   // One bounded counter record per thread, never a replayable history of input packets.
-  const sessions = new Map(), pending = new Set(), operations = new Map(); let disposed = false;
+  const sessions = new Map(), pending = new Set(), operations = new Map(), optedOut = new Set(); let disposed = false;
   function admitOperation(thread, packet) {
     if (!ACTUATION.has(packet.action)) return;
     let state = operations.get(thread);
@@ -134,8 +136,22 @@ function createSwitchedInputProvider(declaration, { stateDirectory, createNative
     if (sha(fs.readFileSync(manifest)) !== declaration.manifestSha256) throw windowError('connection_error', 'Switched input manifest changed during verification');
     return directory;
   }
+  // Closing the broker frees its cursor number for other sessions. The next
+  // input starts a new broker; an explicit collaboration opt-out carries over.
+  function armIdle(thread, s) {
+    clearTimeout(s.idleTimer);
+    if (disposed || s.retired || sessions.get(thread) !== s) return;
+    s.idleTimer = setTimeout(() => {
+      if (disposed || s.retired || sessions.get(thread) !== s) return;
+      if (pending.has(thread) || s.busy) { armIdle(thread, s); return; }
+      if (s.optedOut) optedOut.add(thread);
+      s.idleRelease = release(thread).catch(() => {});
+    }, idleReleaseMs);
+    s.idleTimer.unref?.();
+  }
   async function release(thread) {
     const s = sessions.get(thread); if (!s) return { detached: true };
+    clearTimeout(s.idleTimer);
     if (s.releasing) return s.releasing;
     s.retired = true;
     const operationState = operations.get(thread);
@@ -194,6 +210,7 @@ function createSwitchedInputProvider(declaration, { stateDirectory, createNative
     try {
       await guard();
       if (disposed) throw windowError('cancelled', 'Switched input provider disposed');
+      if (s?.idleRelease) { await s.idleRelease; s = sessions.get(thread); }
       // Cosmetic rendering may reuse existing desktop authority, but cannot grant it.
       if (cosmetic && s?.desktop) desktop = true;
       if (s && (s.desktop !== desktop || (!desktop && !same(s.window, target)))) { await release(thread); s = undefined; }
@@ -201,7 +218,12 @@ function createSwitchedInputProvider(declaration, { stateDirectory, createNative
       const needsPointer = cosmetic || !['status', 'collaboration'].includes(packet.action);
       if (needsPointer && !s?.pointer && point.x === undefined) throw windowError('invalid_request', 'First pointer action requires an explicit physical screen start point inside the selected main client');
       if (!cosmetic) admitOperation(thread, packet);
-      if (!s) s = await launch(thread, target, desktop, point);
+      if (!s) {
+        s = await launch(thread, target, desktop, point);
+        // A new broker starts with collaboration off, so nothing has to be sent.
+        if (optedOut.has(thread)) { s.optedOut = true; s.collaborationConfigured = true; }
+      }
+      clearTimeout(s.idleTimer);
       s.busy = true;
       const live = () => { if (disposed || s.retired) throw windowError('cancelled', 'Switched input session is retiring'); };
       const call = async (method, args) => {
@@ -259,7 +281,10 @@ function createSwitchedInputProvider(declaration, { stateDirectory, createNative
       if (needsPointer) args.pointerId = 'model';
       if (!['move', 'drag'].includes(action)) { delete args.x; delete args.y; }
       const result = await call(action, args);
-      if (action === 'collaboration') s.collaborationConfigured = true;
+      if (action === 'collaboration') {
+        s.collaborationConfigured = true; s.optedOut = args.enabled === false;
+        if (!s.optedOut) optedOut.delete(thread);
+      }
       return { ...switchedMetadata(result), ...(typeof result?.delivered === 'boolean' ? { delivered: result.delivered } : {}),
         delivery: 'switchedInput', verified: false, applicationEffectVerified: false };
     } catch (error) {
@@ -270,7 +295,7 @@ function createSwitchedInputProvider(declaration, { stateDirectory, createNative
         }
       }
       throw error;
-    } finally { pending.delete(thread); if (s) s.busy = false; }
+    } finally { pending.delete(thread); if (s) { s.busy = false; armIdle(thread, s); } }
   }
   return { input: (thread, window, packet, guard) => execute(thread, window, packet, guard),
     desktopInput: (thread, window, packet, guard) => execute(thread, window, packet, guard, true),
