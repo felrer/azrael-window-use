@@ -4,6 +4,16 @@ namespace mp {
 inline int keyboardInterruptionSelftest() {
     Signals signals;
     KBDLLHOOKSTRUCT event{}; event.vkCode=VK_LSHIFT;
+    {
+        Signals typing; KBDLLHOOKSTRUCT key{}; key.vkCode='A';
+        require(!typing.typingPauseRemaining(GetTickCount64()),"selftest","No typing must not delay model input");
+        key.flags=LLKHF_INJECTED; typing.observeForeignKeyboard(WM_KEYDOWN,key);
+        require(!typing.typingPauseRemaining(GetTickCount64()),"selftest","Injected keys are not user typing");
+        key.flags=0; typing.observeForeignKeyboard(WM_KEYDOWN,key);
+        const auto last=typing.lastPhysicalKey.load();
+        require(typing.typingPauseRemaining(last)==Signals::typingPauseMs && typing.typingPauseRemaining(last+Signals::typingPauseMs-1)==1 &&
+            !typing.typingPauseRemaining(last+Signals::typingPauseMs),"selftest","Model input must wait for the typing pause and no longer");
+    }
     require(signals.observeForeignKeyboard(WM_KEYDOWN,event),"selftest","Ordinary input must retain keyboard interruption");
     signals.collaborationRequested.store(true);
     require(signals.allowsPhysicalModifier(VK_LSHIFT)&&signals.allowsPhysicalModifier(VK_LWIN)&&!signals.allowsPhysicalModifier(VK_XBUTTON1),"selftest","Mouse operations must tolerate modifiers without ignoring held mouse buttons");

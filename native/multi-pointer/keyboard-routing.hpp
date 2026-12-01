@@ -39,6 +39,11 @@ class KeyboardReservation {
     static bool keyboardKey(unsigned vk) noexcept {
         return vk>VK_XBUTTON2 && vk!=VK_SHIFT && vk!=VK_CONTROL && vk!=VK_MENU;
     }
+    // Keys that only change the meaning of other keys. Pressing one again does
+    // not type or delete anything, unlike an ordinary key.
+    static bool modifierKey(unsigned vk) noexcept {
+        return (vk>=VK_LSHIFT && vk<=VK_RMENU) || vk==VK_LWIN || vk==VK_RWIN;
+    }
     INPUT input(const KeyboardBuffer::Event& event) const noexcept {
         INPUT out{}; out.type=INPUT_KEYBOARD;
         out.ki.wVk=static_cast<WORD>(event.vk);
@@ -166,7 +171,10 @@ public:
         for (unsigned vk=1;vk<256;++vk) if (keyboardKey(vk)) initial[vk]=(GetAsyncKeyState(vk)&0x8000)!=0;
         deadline=GetTickCount64()+maxMs; reserved.store(true); finishing=true;
         try {
-            for (unsigned vk=1;vk<256;++vk) if (initial[vk]) { send(key(vk,true),!resume); neutralized[vk]=true; }
+            // Every held key is released for the model. Only modifiers are pressed
+            // again afterwards: re-pressing an ordinary key would type or delete once
+            // more, and a key still held continues through its own auto-repeat.
+            for (unsigned vk=1;vk<256;++vk) if (initial[vk]) { send(key(vk,true),!resume); neutralized[vk]=modifierKey(vk); }
             finishing=false;
         } catch (...) { finishing=false; requestAbort("neutralization_failed"); throw; }
     }

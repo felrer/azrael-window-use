@@ -319,6 +319,13 @@ queueing and overlay rendering run outside low-level callbacks.
 
 ## Keyboard reservations and batches
 
+Every actuation first waits for a pause in the user's typing: 700ms without a
+physical key, for at most 3000ms. Nothing is suppressed and focus does not move
+while waiting. A user who keeps typing is not interrupted; the request fails with
+`user_typing`, `actionExecuted:false`. Injected keys (remote control included) do
+not count as typing. Taking focus during Hangul composition makes Chromium delete
+the syllable, which remains possible for a syllable left composing after the pause.
+
 Cooperative standalone `click` and `scroll` now reserve the keyboard for 1000ms;
 `drag` reserves its validated duration plus 1000ms (at most 3000ms), before target
 activation. Completion and failure cleanup release model input, restore the original
@@ -342,7 +349,7 @@ App effects and clicked-element semantics still need independent observation.
 
 The UI-thread hook buffers physical edges in fixed storage (4096 events),
 tracks their state separately, and preserves foreign-injection/Stop behavior.
-Held physical keys are temporarily released before model work. After model
+Held physical keys are temporarily released before model work; only modifiers are pressed again afterwards. After model
 releases, the original process/root/focused child is revalidated and restored,
 held keys reconstructed, and buffered edges inserted in order. Consumed records
 are zeroized. The existing user cursor waiting visual covers this reservation.

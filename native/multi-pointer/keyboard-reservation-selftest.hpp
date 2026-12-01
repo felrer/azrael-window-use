@@ -262,6 +262,15 @@ inline int keyboardReservationLiveSelftest() {
         "selftest","Replay must restore initial held Shift before buffered typing");
     fixture.shift(false); pump();
     require((GetAsyncKeyState(VK_LSHIFT)&0x8000)==0,"selftest","Fixture Shift cleanup failed");
+    // An ordinary key held at begin must not act a second time afterwards.
+    activate(fixture.first,firstEdit); SetWindowTextW(firstEdit,L"xy"); SendMessageW(firstEdit,EM_SETSEL,1,1);
+    INPUT held{}; held.type=INPUT_KEYBOARD; held.ki.wVk='D'; held.ki.dwExtraInfo=fixture.tag;
+    require(SendInput(1,&held,sizeof(held))==1,"selftest","Cannot hold fixture key"); pump();
+    available(fixture.first,"held key begin"); reservation.begin(1000);
+    activate(fixture.second,secondEdit); available(fixture.first,"held key end"); reservation.end(); pump();
+    held.ki.dwFlags=KEYEVENTF_KEYUP; SendInput(1,&held,sizeof(held)); pump();
+    GetWindowTextW(firstEdit,text,16);
+    require(std::wstring(text)==L"xdy","selftest","A held ordinary key must not be pressed again after the reservation");
     available(fixture.first,"destroyed-origin begin"); reservation.begin(1000);
     activate(fixture.second,secondEdit); queued(reservation,'C');
     DestroyWindow(fixture.first); fixture.first=nullptr;

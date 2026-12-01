@@ -234,3 +234,9 @@ test('broker parameter rejections surface as invalid_request with the broker rea
   f.failNext('click');
   await assert.rejects(f.provider.input('thread',target,{action:'click',button:'left',x:10,y:20}),{code:'state_changed',nativeCode:'collaboration_failed'});
 });
+
+test('typing by the user defers input without sending anything',async t=>{
+  const f=fixture(t);
+  f.failNext('click',{},{code:'user_typing',message:'The user is typing'});
+  await assert.rejects(f.provider.input('thread',target,{action:'click',button:'left',x:10,y:20}),e=>e.code==='window_busy'&&e.nativeCode==='user_typing'&&e.actionExecuted===false&&e.mutationOutcome===undefined&&e.recovery==='observe_again');
+});

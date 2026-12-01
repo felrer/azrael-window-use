@@ -1067,6 +1067,22 @@ class Broker {
         require(vk != VK_LWIN && vk != VK_RWIN && vk != VK_LMENU && vk != VK_RMENU && vk != VK_APPS && vk != VK_SNAPSHOT &&
             !(vk>=VK_BROWSER_BACK && vk<=VK_LAUNCH_APP2),"unsupported_key","Windows, Alt, shell/app-launch, browser, media and screenshot keys are unsupported");
     }
+    // Waits without taking focus or suppressing anything. A user who keeps
+    // typing is never interrupted; the request fails before any input instead.
+    void awaitTypingPause() {
+        const auto deadline=GetTickCount64()+Signals::typingWaitMs;
+        for (;;) {
+            signals.brokerHeartbeat.store(GetTickCount64());
+            require(!signals.disconnected.load(),"disconnected","Input/output stream disconnected");
+            require(!signals.explicitStop.load() && !signals.emergency.load(),"stopped","Stop requested while waiting for a typing pause");
+            const auto now=GetTickCount64();
+            if (!signals.typingPauseRemaining(now)) break;
+            require(now<deadline,"user_typing","The user is typing; no input was sent and focus was not moved");
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+        // Physical input during the wait is ordinary use, not an interruption.
+        baseline=signals.epoch.load();
+    }
     void awaitNativeHumanGesture() {
         if (!signals.collaborationRequested.load() || !ui.routing.enabled.load() || ui.routing.capture.load()) return;
         const auto deadline=std::chrono::steady_clock::now()+std::chrono::seconds(2);
@@ -1121,6 +1137,7 @@ class Broker {
             }
             if (actuation(method)) {
                 executingInput=true;
+                awaitTypingPause();
                 lastRoutedActivity=GetTickCount64();
                 if (ui.routing.dormant.load()) {
                     ui.wakeCollaboration();

@@ -22,6 +22,14 @@ struct Signals {
     std::atomic<bool> explicitStop{false};
     std::atomic<uint64_t> stopGeneration{0};
     std::atomic<uint64_t> brokerHeartbeat{0};
+    // Model input waits for a pause in the user's typing, because taking focus
+    // in the middle of a syllable makes Chromium delete it.
+    static constexpr uint64_t typingPauseMs=700, typingWaitMs=3000;
+    std::atomic<uint64_t> lastPhysicalKey{0};
+    uint64_t typingPauseRemaining(uint64_t now) const {
+        const auto last=lastPhysicalKey.load();
+        return last && now<last+typingPauseMs ? last+typingPauseMs-now : 0;
+    }
     std::array<std::atomic<bool>, 256> physical{};
     ULONG_PTR tag = 0;
     // Hooks and WinEvent callbacks all write on the original UI thread. The
@@ -74,6 +82,7 @@ struct Signals {
         const bool interrupt=injected || (!keyboardReserved.load() && keyboardInterrupts(false));
         observeForeign(ForeignKind::keyboard,message,event.time,injected,
             (event.flags & LLKHF_LOWER_IL_INJECTED)!=0,event.dwExtraInfo,{},interrupt);
+        if (!injected) lastPhysicalKey.store(GetTickCount64());
         if (!injected && event.vkCode<256)
             physical[event.vkCode].store(message==WM_KEYDOWN || message==WM_SYSKEYDOWN);
         return interrupt;
@@ -457,6 +466,12 @@ public:
         keyboard = SetWindowsHookExW(WH_KEYBOARD_LL, keyboardHook, GetModuleHandleW(nullptr), 0);
         require(mouse && keyboard, "hook_unavailable", "Both low-level interference hooks are required");
         inputSafety.start(signals.tag);
+        // Typing before this process could observe it: treat recent input as typing.
+        LASTINPUTINFO recent{sizeof(recent)};
+        if (GetLastInputInfo(&recent)) {
+            const DWORD age=GetTickCount()-recent.dwTime;
+            if (age<Signals::typingPauseMs) signals.lastPhysicalKey.store(GetTickCount64()-age);
+        }
         events = SetWinEventHook(EVENT_OBJECT_DESTROY, EVENT_OBJECT_DESTROY, nullptr, windowEvent, 0, 0, WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
         require(events != nullptr, "hook_unavailable", "Window destruction tracking is required");
         hotkey = RegisterHotKey(controller, 1, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, VK_PAUSE) != FALSE;

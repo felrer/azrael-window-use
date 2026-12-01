@@ -221,6 +221,12 @@ function createSwitchedInputProvider(declaration, { stateDirectory, createNative
                 nativeCode: code, actionExecuted: false, switchedInputDetails: partial, brokerDiagnostic: details?.brokerDiagnostic,
               });
             }
+            if (!uncertain && code === 'user_typing') {
+              throw windowError('window_busy', 'The user is typing, so Window Use did not take focus and sent no input. Wait a few seconds, capture again and retry, or use set_value for a text value.', {
+                nativeCode: code, actionExecuted: false, observationRequired: true, recovery: 'observe_again',
+                switchedInputDetails: partial, brokerDiagnostic: details?.brokerDiagnostic,
+              });
+            }
             throw windowError('state_changed', 'Switched input requires a fresh observation before another operation', {
               nativeCode: typeof details?.code === 'string' && /^[A-Za-z0-9_-]{1,96}$/.test(details.code) ? details.code : 'broker_error',
               ...(typeof details?.actionExecuted === 'boolean' ? { actionExecuted: details.actionExecuted } : {}),

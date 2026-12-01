@@ -56,7 +56,7 @@ A slot is a filled rectangle of work cells. Each cell holds at most two agent wi
 
 Reservations are one file per window in the `occupancy/layout` directory shared by every Window Use host on the desktop (`vendor/azrael/window-layout.cjs`). Each records its grid size; a grid change in settings drops reservations made for the old size, and the next placement uses the new grid. A reservation lapses when its host process exits, its session closes, its window's process exits, or the window is missing from the live window list. `list_windows` reports each candidate's `layout` and a `layout` summary with `grid`, `numbering`, `userCells`, `held` and `cellSize` (one cell in physical pixels).
 
-Input timing protects agent work from user input: the context guidance and the `keepFocus` description tell agents to set `keepFocus:true` whenever the next step depends on state that user input could disturb (a text field just focused for typing, an opened menu, dropdown, popup or tab), to use `batch` for short click-type-press sequences, and to release when the flow is done.
+Input waits for a 700ms pause in the user's typing, for at most 3 seconds, and otherwise returns `window_busy` (`user_typing`) without taking focus or sending anything. Input timing also protects agent work from user input: the context guidance and the `keepFocus` description tell agents to set `keepFocus:true` whenever the next step depends on state that user input could disturb (a text field just focused for typing, an opened menu, dropdown, popup or tab), to use `batch` for short click-type-press sequences, and to release when the flow is done.
 
 
 ### Public pointer coordinates and gestures
