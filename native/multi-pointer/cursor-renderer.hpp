@@ -1,6 +1,8 @@
 #pragma once
 #include "platform.hpp"
 #include "cursor-assets.hpp"
+#include "user-cursor-shapes.hpp"
+#include "cursor-shape.hpp"
 #include "cursor-presentation.hpp"
 #include "cursor-identity.hpp"
 #include <objidl.h>
@@ -62,6 +64,53 @@ public:
             Gdiplus::Pen pen(rgb(0xffffff,alpha),.9f*scale); pen.SetLineJoin(Gdiplus::LineJoinRound); g.DrawPath(&pen,&path);
         }
     }
+    template<size_t N> static Gdiplus::GraphicsPath* shapePath(const std::array<cursor_assets::PathPoint,N>& input) {
+        std::array<Gdiplus::PointF,N> points{}; std::array<BYTE,N> types{};
+        for (size_t i=0;i<N;++i) { points[i]=Gdiplus::PointF(input[i].x,input[i].y); types[i]=input[i].type; }
+        return new Gdiplus::GraphicsPath(points.data(),types.data(),static_cast<INT>(N));
+    }
+    static void stroke(Gdiplus::Graphics& g,Gdiplus::GraphicsPath& path,uint32_t color,float thickness,float alpha) {
+        Gdiplus::Pen pen(rgb(color,alpha),thickness); pen.SetLineJoin(Gdiplus::LineJoinRound);
+        pen.SetLineCap(Gdiplus::LineCapRound,Gdiplus::LineCapRound,Gdiplus::DashCapRound); g.DrawPath(&pen,&path);
+    }
+    static constexpr uint32_t shapeOutline=0x10131c, shapeBody=0xffffff;
+    template<size_t N> static void line(Gdiplus::Graphics& g,const std::array<cursor_assets::PathPoint,N>& input,float thickness,float alpha) {
+        std::unique_ptr<Gdiplus::GraphicsPath> path(shapePath(input));
+        stroke(g,*path,shapeOutline,thickness+1.9f,alpha); stroke(g,*path,shapeBody,thickness,alpha);
+    }
+    template<size_t N> static void filled(Gdiplus::Graphics& g,const std::array<cursor_assets::PathPoint,N>& input,float alpha,float rotate=0) {
+        std::unique_ptr<Gdiplus::GraphicsPath> path(shapePath(input));
+        const auto state=g.Save(); g.RotateTransform(rotate);
+        Gdiplus::SolidBrush outline(rgb(shapeOutline,alpha)), body(rgb(shapeBody,alpha));
+        g.FillPath(&outline,path.get()); stroke(g,*path,shapeOutline,2.7f,alpha);
+        g.FillPath(&body,path.get()); stroke(g,*path,shapeBody,.8f,alpha);
+        g.Restore(state);
+    }
+    template<size_t N> static void ring(Gdiplus::Graphics& g,const std::array<cursor_assets::PathPoint,N>& input,float thickness,float x,float y,float angle,float alpha) {
+        const auto state=g.Save(); g.TranslateTransform(x,y); g.RotateTransform(angle); line(g,input,thickness,alpha); g.Restore(state);
+    }
+    static void userShape(Gdiplus::Graphics& g,CursorShape shape,float angle,float alpha) {
+        namespace a=cursor_assets;
+        switch (shape) {
+        case CursorShape::ibeam: line(g,a::ibeam,a::ibeamWidth,alpha); break;
+        case CursorShape::hand: {
+            filled(g,a::hand,alpha);
+            std::unique_ptr<Gdiplus::GraphicsPath> fold(shapePath(a::handFold)); stroke(g,*fold,shapeOutline,a::handFoldWidth,alpha); break;
+        }
+        case CursorShape::resizeWE: filled(g,a::resize,alpha); break;
+        case CursorShape::resizeNS: filled(g,a::resize,alpha,90); break;
+        case CursorShape::resizeNWSE: filled(g,a::resize,alpha,45); break;
+        case CursorShape::resizeNESW: filled(g,a::resize,alpha,-45); break;
+        case CursorShape::move: filled(g,a::move,alpha); break;
+        case CursorShape::cross: line(g,a::cross,a::crossWidth,alpha); break;
+        case CursorShape::no: line(g,a::no,a::noWidth,alpha); break;
+        case CursorShape::wait: ring(g,a::waitRing,a::waitRingWidth,0,0,angle,alpha); break;
+        case CursorShape::busy:
+            vector(g,a::userOuter,shapeOutline,alpha); vector(g,a::userInner,shapeBody,alpha);
+            ring(g,a::busyRing,a::busyRingWidth,18.5f,5.5f,angle,alpha); break;
+        default: vector(g,a::userOuter,shapeOutline,alpha); vector(g,a::userInner,shapeBody,alpha); break;
+        }
+    }
     static void roundRect(Gdiplus::Graphics& g,float x,float y,float w,float h,float r,uint32_t color,uint32_t border,float alpha) {
         Gdiplus::GraphicsPath p;
         p.AddArc(x,y,2*r,2*r,180,90); p.AddArc(x+w-2*r,y,2*r,2*r,270,90);
@@ -69,9 +118,12 @@ public:
         Gdiplus::SolidBrush b(rgb(color,alpha)); Gdiplus::Pen pen(rgb(border,alpha),.7f);
         g.FillPath(&b,&p); g.DrawPath(&pen,&p);
     }
-    bool draw(bool user,COLORREF color,const CursorFrame& frame,bool ghost=false,HICON ordinary=nullptr,const std::wstring& agentLabel=L"Agent 1") {
+    bool draw(bool user,COLORREF color,const CursorFrame& frame,bool ghost=false,HICON ordinary=nullptr,const std::wstring& agentLabel=L"Agent 1",CursorShape shape=CursorShape::arrow,float shapeAngle=0) {
         if (!valid()) return false;
         auto f=frame; f.alpha=1;
+        // Only the arrow grows out of the system cursor; other shapes replace it directly.
+        const bool shaped=user && shape!=CursorShape::arrow;
+        if (shaped) f.ordinary=f.seed=0;
         Gdiplus::Bitmap target(pixelWidth,pixelHeight,pixelWidth*4,PixelFormat32bppPARGB,static_cast<BYTE*>(pixels));
         Gdiplus::Graphics g(&target);
         g.SetCompositingMode(Gdiplus::CompositingModeSourceCopy); g.Clear(Gdiplus::Color(0,0,0,0));
@@ -91,6 +143,7 @@ public:
         const uint32_t body=rgbValue(color);
         auto glyph=[&](float weight) {
             const auto bodyState=g.Save(); g.ScaleTransform(f.arrowScale,f.arrowScale);
+            if (shaped) { g.Restore(bodyState); userShape(g,shape,shapeAngle,f.alpha*weight); return; }
             if (user) { vector(g,cursor_assets::userOuter,0x10131c,f.alpha*f.arrow*weight); vector(g,cursor_assets::userInner,0xffffff,f.alpha*f.arrow*weight); }
             else vector(g,cursor_assets::modelBody,body,f.alpha*f.arrow*weight,2,true,true);
             g.Restore(bodyState);

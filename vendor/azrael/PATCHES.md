@@ -49,3 +49,5 @@ The read adjustment preserves bounded field retrieval and prevents a future host
 - Pointer and key input waits for a 700ms pause in the user's typing (at most 3s) before it takes focus; otherwise it fails with `user_typing`, surfaced as `window_busy` with nothing sent. A key the user holds when input starts is no longer pressed again afterwards, except modifiers: it typed or deleted one more character.
 
 - A session without input for five minutes closes its broker, which removes its cursor and frees its Agent number. The next input starts a new broker, possibly with another number; an explicit collaboration opt-out is kept.
+
+- The user cursor replacement follows the shape Windows shows, in twelve approved shapes generated from `src/assets/user-cursor-shapes.cjs`. Agent cursors keep their arrow.

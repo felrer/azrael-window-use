@@ -75,6 +75,36 @@ inline int cursorRenderSelftest(const std::wstring& directory) {
     }
     paper.Flush(Gdiplus::FlushIntentionSync);
     check(CursorSurface::saveBitmapPng(sheet,output.wstring()),"Cannot save native rendered frames");
+    // Every user shape: drawn, distinct, inside the surface, and mapped from the
+    // Windows cursor it replaces.
+    const auto shapeOutput=dir/L"user-cursor-shapes.png";
+    check(!std::filesystem::exists(shapeOutput),"Refusing to overwrite render evidence");
+    Gdiplus::Bitmap shapeSheet(6*232,4*150,PixelFormat32bppPARGB); Gdiplus::Graphics shapePaper(&shapeSheet);
+    std::vector<std::vector<uint32_t>> drawn;
+    for (size_t i=0;i<cursorShapeCount;++i) {
+        const auto shape=static_cast<CursorShape>(i);
+        CursorSurface surface(1.5f);
+        check(surface.draw(true,RGB(255,255,255),ready,false,nullptr,L"User",shape,30),"User shape rendering failed");
+        std::vector<uint32_t> pixels(surface.data(),surface.data()+static_cast<size_t>(surface.pixelWidth)*surface.pixelHeight);
+        bool clipped=false;
+        for (int x=0;x<surface.pixelWidth;++x) if (pixels[x]) clipped=true;
+        for (int y=0;y<surface.pixelHeight;++y) if (pixels[static_cast<size_t>(y)*surface.pixelWidth]) clipped=true;
+        check(!clipped,"User shape must stay inside the surface");
+        check(std::find(drawn.begin(),drawn.end(),pixels)==drawn.end(),"User shapes must differ"); drawn.push_back(pixels);
+        check(cursorShapeOf(LoadCursorW(nullptr,cursorShapeResource(shape)))==shape,"Standard cursor must map to its shape");
+        Gdiplus::Bitmap bitmap(surface.pixelWidth,surface.pixelHeight,surface.pixelWidth*4,PixelFormat32bppPARGB,
+            reinterpret_cast<BYTE*>(const_cast<uint32_t*>(surface.data())));
+        for (int theme=0;theme<2;++theme) {
+            const int x=static_cast<int>(i%6)*232,y=theme*300+static_cast<int>(i/6)*150;
+            Gdiplus::SolidBrush background(CursorSurface::rgb(theme?0x202124:0xf5f5f4)); shapePaper.FillRectangle(&background,x,y,232,150);
+            shapePaper.DrawImage(&bitmap,x+8,y+10);
+        }
+    }
+    check(cursorShapeOf(nullptr)==CursorShape::arrow && cursorShapeOf(LoadCursorW(nullptr,IDC_HELP))==CursorShape::arrow,"Other cursors must fall back to the arrow");
+    check(hitTestShape(HTLEFT)==CursorShape::resizeWE && hitTestShape(HTBOTTOM)==CursorShape::resizeNS && hitTestShape(HTTOPLEFT)==CursorShape::resizeNWSE &&
+        hitTestShape(HTTOPRIGHT)==CursorShape::resizeNESW && hitTestShape(HTCLIENT)==CursorShape::arrow,"Window edges must map to resize shapes");
+    shapePaper.Flush(Gdiplus::FlushIntentionSync);
+    check(CursorSurface::saveBitmapPng(shapeSheet,shapeOutput.wstring()),"Cannot save user shape frames");
     // Probe the real layered-window upload and physical hotspot anchoring while
     // keeping the window hidden; a bitmap alone would not cover this boundary.
     WNDCLASSW wc{}; wc.lpfnWndProc=DefWindowProcW; wc.hInstance=GetModuleHandleW(nullptr); wc.lpszClassName=L"AzraelCursorRenderSelftest";

@@ -151,6 +151,7 @@ struct Overlay {
     std::string id;
     bool userPointer = false;
     bool rendered = false, replacementReady = false, waiting = false;
+    CursorShape shape = CursorShape::arrow;
     POINT point{}, ghostPoint{};
     uint64_t ghostAt=0;
     bool hasGhost=false;
@@ -294,6 +295,7 @@ class Ui {
             instance->tickKeyboardReservation();
             instance->routing.tick();
             instance->refreshUserOverlay();
+            instance->updateUserShape();
             instance->animateOverlays();
             instance->syncSystemCursor();
             return 0;
@@ -330,11 +332,34 @@ class Ui {
         const UINT dpi=GetDpiForWindow(o.hwnd);
         const float scale=static_cast<float>(dpi?dpi:96)/96;
         if (!o.surface || o.surface->dpiScale!=scale) { o.surface=std::make_unique<CursorSurface>(scale); force=true; }
-        if (!force && o.rendered && frame==o.lastFrame) return true;
-        if (!o.surface->draw(o.userPointer,o.color,frame,false,ordinaryCursor,o.identity?o.identity->label:L"User") || !o.surface->present(o.hwnd,o.point)) return false;
+        const bool spinning=o.userPointer && cursorShapeSpins(o.shape) && !reducedMotion;
+        if (!force && !spinning && o.rendered && frame==o.lastFrame) return true;
+        const float angle=spinning ? static_cast<float>(now%1000)*.36f : 0.f;
+        if (!o.surface->draw(o.userPointer,o.color,frame,false,ordinaryCursor,o.identity?o.identity->label:L"User",o.shape,angle) || !o.surface->present(o.hwnd,o.point)) return false;
         o.lastFrame=frame; o.rendered=true;
         return true;
     }
+    // The system cursor is the user's own while nothing is captured. During model
+    // input it is at the model, so the user keeps the shape from the start until
+    // the mouse moves; afterwards only window edges can be told apart.
+    void updateUserShape() {
+        const auto user=overlays.find("@user");
+        if (user==overlays.end() || !routing.enabled.load()) return;
+        auto& o=*user->second;
+        const auto point=routing.userPosition;
+        auto next=o.shape;
+        if (!routing.capture.load()) { next=systemCursorShape(CursorShape::arrow); shapePoint=point; }
+        else if (point.x!=shapePoint.x || point.y!=shapePoint.y) {
+            const auto now=GetTickCount64();
+            if (now-shapeCheckedAt<50) return;
+            shapeCheckedAt=now; shapePoint=point; next=windowEdgeShape(point);
+        }
+        if (next==o.shape) return;
+        o.shape=next;
+        if (!render(o,GetTickCount64(),true)) { routing.fail(MouseRouting::Fault::restoration); ShowWindow(o.hwnd,SW_HIDE); }
+    }
+    POINT shapePoint{};
+    uint64_t shapeCheckedAt=0;
     void animateOverlays() {
         const auto now=GetTickCount64();
         for (auto& item : overlays) {
@@ -573,6 +598,7 @@ public:
         create("@user",routing.userPosition,RGB(255,255,255));
         // Publish the replacement cursor and its guard synchronously;
         // no physical event or later timer completes initialization.
+        updateUserShape();
         refreshUserOverlay();
         if (routing.enabled.load()) require(syncSystemCursor(),"cursor_visibility","Cannot initialize the user cursor guard");
     }

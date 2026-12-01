@@ -17,6 +17,12 @@ test('radius 1.2 silhouette has smooth tangent cubic joins without arc stroke se
  assert.ok(fs.readFileSync(path.join(root,'src/assets/app-icon.svg'),'utf8').includes(shape.path));
  assert.ok(fs.readFileSync(path.join(root,'docs/visualizations/agent-logo-lab.html'),'utf8').includes(shape.path));
 });
+test('native user cursor shapes match their source',()=>{
+ const shapes=require('../src/assets/user-cursor-shapes.cjs');
+ const header=fs.readFileSync(path.join(root,'native/multi-pointer/user-cursor-shapes.hpp'),'utf8').replaceAll('\r\n','\n');
+ assert.equal(header,shapes.header());
+ for(const [name,{d}] of Object.entries(shapes.paths))for(const [x,y] of shapes.points(d)){assert.ok(Number.isFinite(x)&&Number.isFinite(y),name);assert.ok(Math.abs(x)<14&&y>-14&&y<19,name+' stays near the hotspot');}
+});
 test('ICO frames contain actual size-matched PNG resources',()=>{
  const ico=fs.readFileSync(path.join(root,'src/assets/app-icon.ico'));assert.equal(ico.readUInt16LE(2),1);
  assert.equal(ico.readUInt16LE(4),9);
