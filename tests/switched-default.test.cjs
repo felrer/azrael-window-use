@@ -244,18 +244,18 @@ test('typing by the user defers input without sending anything',async t=>{
 // Retained: a session that keeps its broker forever leaves its cursor on screen
 // and its Agent number unavailable to other sessions.
 test('an unused session releases its broker and the next input starts a new one',async t=>{
-  const f=fixture(t,{idleReleaseMs:60}),click={action:'click',button:'left',x:10,y:20};
+  const f=fixture(t,{idleReleaseMs:600}),click={action:'click',button:'left',x:10,y:20};
   const wait=ms=>new Promise(r=>setTimeout(r,ms)),methods=()=>f.calls.map(c=>c.method);
   await f.provider.input('thread',target,click);
-  await wait(30);await f.provider.input('thread',target,click);await wait(40);
+  await wait(300);await f.provider.input('thread',target,click);await wait(400);
   assert.equal(f.closes.length,0,'use restarts the idle period');
-  await wait(120);
+  await wait(1200);
   assert.equal(f.closes.length,1);
   f.calls.length=0;
   await f.provider.input('thread',target,click);
   assert.deepEqual(methods(),['collaboration','create_pointer','click']);
   // An explicit opt-out survives the idle release.
-  await f.provider.input('thread',target,{action:'collaboration',enabled:false});await wait(150);
+  await f.provider.input('thread',target,{action:'collaboration',enabled:false});await wait(1500);
   assert.equal(f.closes.length,2);f.calls.length=0;
   await f.provider.input('thread',target,click);
   assert.deepEqual(methods(),['create_pointer','click']);
@@ -264,10 +264,10 @@ test('an unused session releases its broker and the next input starts a new one'
   let finish;const guard=async()=>{if(methods().includes('click')&&!finish)await new Promise(r=>finish=r);};
   const running=f.provider.input('thread',target,click,guard);
   while(!finish)await wait(5);
-  await wait(150);assert.equal(f.closes.length,0);
+  await wait(1500);assert.equal(f.closes.length,0);
   finish();await running;
   // A cursor shown only for element actions is released as well.
   await f.provider.release('thread');f.closes.length=0;
-  await f.provider.visualize('thread',target,{x:1,y:2,phase:'idle'});await wait(150);
+  await f.provider.visualize('thread',target,{x:1,y:2,phase:'idle'});await wait(1500);
   assert.equal(f.closes.length,1);
 });
