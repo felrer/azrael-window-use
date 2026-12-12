@@ -168,3 +168,15 @@ test('Windows ownership spans registries and is released after service drain', {
   b.cleanup.push(() => next.close());
   assert.notEqual(next.address, host.address);
 });
+
+test('Windows async discovery matches the user desktop under inherited system Temp', { skip: process.platform !== 'win32' }, () => {
+  const { execFileSync } = require('node:child_process');
+  const probe = `
+    const registry = require(process.argv[1]);
+    registry.loadWindowsIdentity().then(() => process.stdout.write(registry.defaultDirectory()));
+  `;
+  const discover = temp => execFileSync(process.execPath, ['-e', probe, require.resolve('../src/service-registry.cjs')], {
+    env: { ...process.env, TEMP: temp, TMP: temp }, windowsHide: true, encoding: 'utf8', stdio: 'pipe',
+  });
+  assert.equal(discover(path.join(process.env.SystemRoot, 'TEMP')), discover(path.join(process.env.LOCALAPPDATA, 'Temp')));
+});

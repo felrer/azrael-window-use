@@ -4,6 +4,8 @@ Status: `partial` — shared-service and connection-adapter source integration i
 
 ## Identity and ownership
 
+On Windows, identity queries and service launches use the local user’s Temp directory for child TEMP and TMP even if the caller inherits Windows system Temp. A failed identity query must not populate the desktop cache.
+
 Azrael Window Use has one service implementation, distributed either with Azrael or as the independent MCP package. Installation origin does not determine permissions or start a second service. A service belongs to one operating-system user, login session and desktop. It owns the tray, settings, native runtime lifecycle and active client sessions. Each client uses a connection adapter; adapters may remain as processes without creating additional trays or input owners.
 
 The MCP server identity remains `az_window_use`. MCP configuration keys and tool namespaces remain client routing identities; equal names alone do not share a service. Private authenticated local IPC performs service discovery and connection. No network listener or model-facing service administration tools are introduced. Same-user IPC is an application boundary, not isolation from arbitrary code already running as that user.

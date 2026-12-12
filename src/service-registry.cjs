@@ -9,22 +9,39 @@ const { spawn } = require('node:child_process');
 const PROTOCOL = 1;
 const SCHEMA = 1;
 function error(code, message) { return Object.assign(new Error(message), { code }); }
+// Add-Type invokes a compiler that must be able to read the source file
+// created by PowerShell. A launcher may have inherited the system TEMP.
+function windowsChildEnv(env) {
+  const next = { ...env };
+  const local = env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local');
+  if (!path.isAbsolute(local)) throw error('desktop_scope_unavailable', 'Invalid local application data directory');
+  for (const key of Object.keys(next)) if (/^(temp|tmp)$/i.test(key)) delete next[key];
+  next.TEMP = next.TMP = path.join(local, 'Temp');
+  return next;
+}
 // Windows PowerShell 5.1 must not inherit a PowerShell 7 module path from the
 // MCP client; otherwise built-in module autoloading fails before startup.
 function windowsPowerShellEnv(env = process.env) {
-  const next = { ...env };
+  const next = windowsChildEnv(env);
   for (const key of Object.keys(next)) if (key.toLowerCase() === 'psmodulepath') delete next[key];
   return next;
 }
 let windowsScope;
-const IDENTITY_QUERY = `Add-Type -TypeDefinition 'using System;using System.Text;using System.Runtime.InteropServices;public static class AzWindowDesktop{[DllImport("user32.dll")]public static extern IntPtr GetThreadDesktop(uint id);[DllImport("kernel32.dll")]public static extern uint GetCurrentThreadId();[DllImport("user32.dll",CharSet=CharSet.Unicode,SetLastError=true)]public static extern bool GetUserObjectInformation(IntPtr h,int n,StringBuilder b,uint l,out uint needed);}';$b=New-Object System.Text.StringBuilder 256;$n=0;$d=[AzWindowDesktop]::GetThreadDesktop([AzWindowDesktop]::GetCurrentThreadId());if(-not [AzWindowDesktop]::GetUserObjectInformation($d,2,$b,512,[ref]$n)){throw 'Desktop identity unavailable'};[System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value+'|'+[System.Diagnostics.Process]::GetCurrentProcess().SessionId+'|'+$b.ToString()`;
+const IDENTITY_QUERY = `$ErrorActionPreference='Stop';Add-Type -TypeDefinition 'using System;using System.Text;using System.Runtime.InteropServices;public static class AzWindowDesktop{[DllImport("user32.dll")]public static extern IntPtr GetThreadDesktop(uint id);[DllImport("kernel32.dll")]public static extern uint GetCurrentThreadId();[DllImport("user32.dll",CharSet=CharSet.Unicode,SetLastError=true)]public static extern bool GetUserObjectInformation(IntPtr h,int n,StringBuilder b,uint l,out uint needed);}';$b=New-Object System.Text.StringBuilder 256;$n=0;$d=[AzWindowDesktop]::GetThreadDesktop([AzWindowDesktop]::GetCurrentThreadId());if(-not [AzWindowDesktop]::GetUserObjectInformation($d,2,$b,512,[ref]$n)){throw 'Desktop identity unavailable'};[System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value+'|'+[System.Diagnostics.Process]::GetCurrentProcess().SessionId+'|'+$b.ToString()`;
 function parseIdentity(value) {
     const match = /^(S-1-(?:\d+-)*\d+)\|(\d+)\|([^\r\n|]+)$/.exec(value);
     if (!match) throw error('desktop_scope_unavailable', 'Cannot determine Windows user, session and desktop');
     return Object.freeze({ sid: match[1], session: match[2], desktop: match[3] });
 }
 function windowsIdentity() {
-  if (!windowsScope) windowsScope = parseIdentity(execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', IDENTITY_QUERY], { encoding: 'utf8', windowsHide: true, env: windowsPowerShellEnv() }).trim());
+  if (!windowsScope) {
+    try {
+      windowsScope = parseIdentity(execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', IDENTITY_QUERY],
+        { encoding: 'utf8', windowsHide: true, env: windowsPowerShellEnv(), stdio: 'pipe' }).trim());
+    } catch {
+      throw error('desktop_scope_unavailable', 'Cannot determine Windows user, session and desktop');
+    }
+  }
   return windowsScope;
 }
 // Runs Windows PowerShell without blocking the event loop. A stalled
@@ -33,6 +50,7 @@ function windowsIdentity() {
 function powershell(script, timeoutMs, signal) {
   return new Promise((resolve, reject) => {
     execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], { encoding: 'utf8', windowsHide: true, timeout: timeoutMs, killSignal: 'SIGKILL', signal, env: windowsPowerShellEnv() }, (failure, stdout) => {
+      if (failure && script === IDENTITY_QUERY && !signal?.aborted && !failure.killed) return reject(error('desktop_scope_unavailable', 'Cannot determine Windows user, session and desktop'));
       if (failure) return reject(signal?.aborted ? error('cancelled', 'Windows PowerShell was cancelled') : failure.killed ? error('powershell_timeout', 'Windows PowerShell did not finish in ' + timeoutMs + 'ms') : failure);
       resolve(String(stdout).trim());
     });
@@ -229,7 +247,8 @@ function wire(socket, receive) {
   });
 }
 function launch(candidate, directory) {
-  const env = { ...process.env, AZ_WINDOW_USE_SHARED_DIRECTORY: directory };
+  const env = process.platform === 'win32' ? windowsChildEnv(process.env) : { ...process.env };
+  env.AZ_WINDOW_USE_SHARED_DIRECTORY = directory;
   // MCP proxies may themselves run Electron as Node. The resident UI host must
   // start in ordinary Electron mode with a fresh native broker credential.
   delete env.ELECTRON_RUN_AS_NODE; delete env.WINDOW_USE_PIPE_TOKEN;
