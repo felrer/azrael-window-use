@@ -353,7 +353,15 @@ Held physical keys are temporarily released before model work; only modifiers ar
 releases, the original process/root/focused child is revalidated and restored,
 held keys reconstructed, and buffered edges inserted in order. Consumed records
 are zeroized. The existing user cursor waiting visual covers this reservation.
-Results expose counts/restoration/pending/failure, not key contents. Batch progress
+Results expose counts/restoration/pending/failure, not key contents.
+`restoreOutcome` distinguishes idle, active, deferred, restored, user_selection,
+foreground_changed, origin_invalid and focus_unconfirmed. `restoreAttempts`
+counts activation calls, not input deliveries. Cleanup has a separate drain
+and focus window without extending the input deadline or the safety ceiling.
+Only the pinned model window, its owned popups or the original foreground
+permit return. A physical click vetoes it even between attempts. Unverified
+destinations never get buffered keys. Run `--focus-return-live-selftest` on
+an idle Windows desktop for real HWND tests with simulated selection signals. Batch progress
 uses completedSteps, zero-based failedStep, totalSteps, completed and budgetMs.
 
 At 3072 events or budget expiry, the UI thread requests abort; synchronized broker

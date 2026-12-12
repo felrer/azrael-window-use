@@ -248,12 +248,12 @@ class Broker {
         }
     }
     Target& target(const Pointer& p) { return targets.at(p.target); }
-    void beginKeyboard(unsigned budget) {
+    void beginKeyboard(const Pointer& p,unsigned budget) {
         if (reservationOwned) return;
         require(releaseHeld(),"cleanup_failed","Cannot reserve keyboard while synthetic cleanup is pending");
         keyboardFocus=nullptr;
         reservationOwned=true; reservationDeadline=GetTickCount64()+budget;
-        keyboardResult=ui.beginKeyboardReservation(budget);
+        keyboardResult=ui.beginKeyboardReservation(budget,target(p).hwnd);
     }
     json inputDrain;
     // Hook receipts acknowledge insertion, not application dispatch. Before
@@ -289,6 +289,7 @@ class Broker {
     bool endKeyboard(unsigned holdMs=0) {
         if (!reservationOwned) return true;
         reservationOwned=false;
+        ui.startKeyboardCleanup();
         const bool released=releaseHeld();
         restoreUserAfterFailure();
         inputDrain=nullptr;
@@ -938,7 +939,7 @@ class Broker {
             // Validate every coordinate before reserving input or executing a prefix.
             for (const auto& step : params.at("steps")) if (step.contains("x")) target(p).point(point(step));
             batchResult={{"completedSteps",0},{"failedStep",nullptr},{"totalSteps",params.at("steps").size()},{"completed",false},{"budgetMs",budget}};
-            beginKeyboard(budget); batchActive=true; batchPrepared=false;
+            beginKeyboard(p,budget); batchActive=true; batchPrepared=false;
             for (size_t index=0;index<params.at("steps").size();++index) {
                 batchResult["failedStep"]=index;
                 boundary();
@@ -964,7 +965,7 @@ class Broker {
             const auto button = params.at("button").get<std::string>();
             const int b = button == "left" ? 0 : button == "right" ? 1 : button == "middle" ? 2 : -1;
             require(b >= 0, "invalid_params", "Unsupported mouse button");
-            if (signals.collaborationRequested.load()) beginKeyboard(1000);
+            if (signals.collaborationRequested.load()) beginKeyboard(p,1000);
             prepare(p); require(!heldButtons[static_cast<size_t>(b)], "held_state", "Button already synthetically held");
             if (batchActive) batchClickFocus=keyboardHit(p);
             send(p,mouseInput(downFlags[b]),p.position); heldButtons[static_cast<size_t>(b)]=true;
@@ -985,7 +986,7 @@ class Broker {
             const POINT end = curved?path.end:point(params); target(p).point(end);
             // Reserve before activation, after validating the entire path. Leave
             // room for bounded foreground preparation as well as the full drag.
-            if (signals.collaborationRequested.load()) beginKeyboard(duration+1000);
+            if (signals.collaborationRequested.load()) beginKeyboard(p,duration+1000);
             prepare(p); require(std::none_of(heldButtons.begin(),heldButtons.end(),[](bool held) { return held; }), "held_state", "A synthetic button is already held");
             send(p,mouseInput(MOUSEEVENTF_LEFTDOWN),p.position); heldButtons[0]=true;
             const POINT start = p.position; const auto began = std::chrono::steady_clock::now();
@@ -1009,7 +1010,7 @@ class Broker {
             ui.move(id,stored.position,true);
         } else if (method == "scroll") {
             const int delta = integer(params,"delta",-12000,12000); require(delta != 0,"invalid_params","Scroll delta must be nonzero");
-            if (signals.collaborationRequested.load()) beginKeyboard(1000);
+            if (signals.collaborationRequested.load()) beginKeyboard(p,1000);
             prepare(p); send(p,mouseInput(MOUSEEVENTF_WHEEL,static_cast<DWORD>(delta)),p.position);
         } else if (method == "press") {
             require(params.contains("keys") && params.at("keys").is_array() && !params.at("keys").empty() && params.at("keys").size()<=8,
@@ -1022,7 +1023,7 @@ class Broker {
             const bool control=std::find(keys.begin(),keys.end(),VK_LCONTROL)!=keys.end() || std::find(keys.begin(),keys.end(),VK_RCONTROL)!=keys.end();
             require(!control || std::find(keys.begin(),keys.end(),VK_ESCAPE)==keys.end(),"unsupported_shortcut","Ctrl+Escape and Ctrl+Shift+Escape are unsupported");
             require(releaseHeld(),"cleanup_failed","Cannot begin an atomic chord while synthetic cleanup is pending");
-            if (signals.collaborationRequested.load()) beginKeyboard(750);
+            if (signals.collaborationRequested.load()) beginKeyboard(p,750);
             prepare(p);
             std::vector<INPUT> inputs; inputs.reserve(keys.size()*2);
             for (int vk : keys) inputs.push_back(keyInput(static_cast<WORD>(vk),true));
@@ -1047,7 +1048,7 @@ class Broker {
             require(!text.empty() && text.size() <= 4096,"invalid_params","Text must be 1-4096 UTF-8 bytes");
             const auto units = wide(text); require(units.size()<=1024,"invalid_params","Text exceeds 1024 UTF-16 units");
             require(owner != id || std::none_of(heldKeys.begin(),heldKeys.end(),[](bool held) { return held; }),"held_state","Release this pointer's synthetic keys before Unicode text");
-            if (signals.collaborationRequested.load()) beginKeyboard(750);
+            if (signals.collaborationRequested.load()) beginKeyboard(p,750);
             prepare(p); std::vector<INPUT> inputs; inputs.reserve(units.size()*2);
             for (wchar_t unit : units) {
                 INPUT e{}; e.type=INPUT_KEYBOARD; e.ki.wScan=static_cast<WORD>(unit); e.ki.dwFlags=KEYEVENTF_UNICODE; e.ki.dwExtraInfo=signals.tag;

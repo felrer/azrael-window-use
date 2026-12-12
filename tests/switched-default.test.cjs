@@ -53,11 +53,13 @@ test('broker preserves startup cause, safe stderr metadata and actual terminal e
   const f=fixture(t),{EventEmitter}=require('node:events'),{PassThrough,Writable}=require('node:stream');
   const targetsFile=path.join(f.directory,'targets.json');fs.writeFileSync(targetsFile,'{}');
   let child;
-  const broker=native.createBroker({runtimeDirectory:f.runtime,targetsFile,spawnProcess:()=>{
+  const returns=[];
+  const broker=native.createBroker({runtimeDirectory:f.runtime,targetsFile,onFocusReturn:code=>returns.push(code),spawnProcess:()=>{
     child=new EventEmitter();child.pid=12345;child.exitCode=null;child.signalCode=null;
     child.stdout=new PassThrough();child.stderr=new PassThrough();
     child.stdin=new Writable({write(_bytes,_encoding,done){done();},final(done){done();setImmediate(()=>{child.exitCode=1;child.emit('close',1,null);});}});
     process.nextTick(()=>{
+      child.stderr.write(JSON.stringify({component:'multi-pointer',event:'focus_return',code:'focus_unconfirmed',text:'PRIVATE'})+'\n');
       child.stderr.write(JSON.stringify({component:'multi-pointer',event:'startup_failed',code:'target_changed',win32Error:5,text:'PRIVATE KEY CONTENT'})+'\n');
       child.stdout.write(JSON.stringify({id:null,error:{code:'target_changed',actionExecuted:false,message:'PRIVATE TITLE'}})+'\n');
     });return child;
@@ -65,7 +67,8 @@ test('broker preserves startup cause, safe stderr metadata and actual terminal e
   await assert.rejects(broker.call('status'),e=>e.details.code==='target_changed'&&e.details.brokerDiagnostic.stage==='startup');
   const stopped=await broker.close();assert.equal(stopped.exitCode,1);assert.equal(stopped.terminationVerified,true);assert.equal(stopped.cleanupVerified,true);
   assert.equal(stopped.brokerDiagnostic.nativeCode,'target_changed');assert.equal(stopped.brokerDiagnostic.pid,12345);
-  assert.deepEqual(stopped.brokerDiagnostic.events,[{event:'startup_failed',code:'target_changed',win32Error:5}]);
+  assert.deepEqual(returns,['focus_unconfirmed']);
+  assert.deepEqual(stopped.brokerDiagnostic.events,[{event:'focus_return',code:'focus_unconfirmed'},{event:'startup_failed',code:'target_changed',win32Error:5}]);
   const {windowError,errorPayload,fromPayload}=require('../vendor/azrael/window-control-errors.cjs');
   const payload=errorPayload(fromPayload(errorPayload(windowError('connection_error','Startup failed',{brokerDiagnostic:{...stopped.brokerDiagnostic,text:'PRIVATE'}}))));
   assert.equal(payload.brokerDiagnostic.exitCode,1);assert.equal(JSON.stringify(payload).includes('PRIVATE'),false);
@@ -176,9 +179,9 @@ test('batch completion still requires the post-call authorization guard',async t
 test('batch and keyboard reservation metadata exclude input content on success and partial error',async t=>{
   const {provider,respond,failNext}=fixture(t);
   const unsafe={batch:{completedSteps:1,failedStep:1,totalSteps:2,completed:false,budgetMs:750,steps:[{text:'secret'}]},
-    keyboardReservation:{active:false,bufferedEvents:2,replayedEvents:2,restored:true,pending:false,failure:'none',keys:[65],text:'secret'}};
+    keyboardReservation:{active:false,bufferedEvents:2,replayedEvents:2,restored:true,pending:false,restoreOutcome:'restored',restoreAttempts:2,failure:'none',keys:[65],text:'secret'}};
   const safe={batch:{completedSteps:1,failedStep:1,totalSteps:2,budgetMs:750,completed:false},
-    keyboardReservation:{bufferedEvents:2,replayedEvents:2,active:false,restored:true,pending:false,failure:'none'}};
+    keyboardReservation:{bufferedEvents:2,replayedEvents:2,active:false,restored:true,pending:false,restoreOutcome:'restored',restoreAttempts:2,failure:'none'}};
   assert.deepEqual(switchedMetadata(unsafe),safe);
   respond(unsafe);
   const result=await provider.input('thread',target,{action:'batch',x:10,y:20,steps:[{action:'text',text:'secret'}]});

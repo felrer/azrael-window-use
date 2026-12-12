@@ -22,6 +22,7 @@ function createRuntime({ runtimeDirectory, directory, permissions, log, backend:
   }
   const input = injectedInput || (multiPointer && createSwitchedInputProvider(multiPointer, {
     stateDirectory: path.join(directory, 'input'), onDiagnostic: diagnostic => log('warn','input','broker_failed',{diagnostic}),
+    onFocusReturn: code => log(['focus_unconfirmed','origin_invalid'].includes(code)?'warn':'info','input','focus_return',{code}),
   }));
   const thread = sessionId || crypto.randomUUID(), scope = new AsyncLocalStorage();
   let disposed = false, externalDesktopGranted=false;

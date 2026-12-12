@@ -215,7 +215,7 @@ class Ui {
             else {
                 // A physical click chooses the user's window; skip deferred restoration.
                 if (!(e.flags&LLMHF_INJECTED) && (wp==WM_LBUTTONDOWN || wp==WM_RBUTTONDOWN || wp==WM_MBUTTONDOWN || wp==WM_XBUTTONDOWN))
-                    instance->keyboardReservation.cancelDeferredByUser();
+                    instance->keyboardReservation.userClick();
                 if (instance->routing.requested.load() && (s.disconnected.load() || s.explicitStop.load() || s.emergency.load())) instance->routing.fail(MouseRouting::Fault::staleIntent);
                 const bool routed=!(e.flags&LLMHF_INJECTED) && instance->routing.intercept(static_cast<UINT>(wp),e);
                 if ((e.flags&LLMHF_INJECTED) && instance->routing.capture.load())
@@ -453,11 +453,12 @@ public:
         systemCursor.waitTick=[this] { inputSafety.tick(); };
         keyboardReservation.waitTick=[this] { inputSafety.tick(); };
     }
-    json beginKeyboardReservation(unsigned maxMs=1000) {
+    void startKeyboardCleanup() { invoke([&] { keyboardReservation.startCleanup(); }); }
+    json beginKeyboardReservation(unsigned maxMs, HWND targetRoot) {
         json result; invoke([&] {
             inputSafety.setGate(1,true);
             inputSafety.setPhase(2);
-            try { keyboardReservation.begin(maxMs); }
+            try { keyboardReservation.begin(maxMs,targetRoot); }
             catch (...) { if (!keyboardReservation.active()) inputSafety.setGate(1,false); notifyKeyboardAbort(); throw; }
             refreshUserOverlay(); result=keyboardReservation.status();
         }); return result;

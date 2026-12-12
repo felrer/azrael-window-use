@@ -34,7 +34,7 @@ function switchedMetadata(value) {
   if(value.recovery)out.recovery=project(value.recovery,['operationId','rounds','maxRounds','activeRecoveryMs','maxActiveRecoveryMs','applicationInputs'],['observeRequired','uncertainDelivery','budgetExhausted','completed'],['lastBlocker']);
   if(value.operations)out.operations=project(value.operations,['admittedHighWatermark','retainedOutcomes','retentionLimit'],[]);
   if(value.batch)out.batch=project(value.batch,['completedSteps','failedStep','totalSteps','budgetMs'],['completed']);
-  if(value.keyboardReservation)out.keyboardReservation=project(value.keyboardReservation,['bufferedEvents','replayedEvents','droppedEvents'],['active','restored','pending','deferredRestore'],['failure']);
+  if(value.keyboardReservation)out.keyboardReservation=project(value.keyboardReservation,['bufferedEvents','replayedEvents','droppedEvents','restoreAttempts'],['active','restored','pending','deferredRestore'],['failure','restoreOutcome']);
   if(value.inputDrain)out.inputDrain=project(value.inputDrain,['elapsedMs'],['drained','queueEmpty','roundTrip','chromium']);
   if(value.collaboration){
     const c=value.collaboration;

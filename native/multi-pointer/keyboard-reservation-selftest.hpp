@@ -109,7 +109,7 @@ inline int inputSafetyLiveSelftest() {
 // Retained to catch future focus-reconstruction edits that pass queue-only
 // checks. This uses real SendInput and real EDIT controls, but feeds the buffer
 // directly; it does not claim to test physical low-level-hook arrival.
-inline int keyboardReservationLiveSelftest() {
+inline int keyboardReservationLiveSelftest(bool focusOnly=false) {
     checkDesktop();
     for (unsigned vk=1;vk<256;++vk)
         require(!(GetAsyncKeyState(vk)&0x8000),"selftest","Release all physical keys/buttons before live keyboard fixture");
@@ -142,6 +142,8 @@ inline int keyboardReservationLiveSelftest() {
         }
         bool restore() noexcept {
             try {
+                const HWND current=GetForegroundWindow();
+                if (current && current!=saved && GetWindowThreadProcessId(current,nullptr)!=GetCurrentThreadId()) return false;
                 DWORD pid=0; const DWORD thread=GetWindowThreadProcessId(saved,&pid);
                 if (IsWindow(saved) && pid==savedPid && thread==savedThread &&
                     WaitForSingleObject(savedProcess.value,0)==WAIT_TIMEOUT && creation(savedProcess.value)==savedBorn) {
@@ -202,6 +204,9 @@ inline int keyboardReservationLiveSelftest() {
                 ", enabled="+(enabled?"true":"false")+", iconic="+(iconic?"true":"false"));
     };
     auto activate=[&](HWND root,HWND edit) {
+        const HWND current=GetForegroundWindow();
+        require(current==fixture.saved || GetWindowThreadProcessId(current,nullptr)==GetCurrentThreadId(),
+            "selftest","Foreground changed before fixture activation");
         // windowsHide launchers can supply STARTF_USESHOWWINDOW/SW_HIDE. The
         // first ShowWindow may honor that startup value instead of SW_SHOW;
         // the second call explicitly shows this owned fixture.
@@ -225,7 +230,10 @@ inline int keyboardReservationLiveSelftest() {
             if (foregroundThread!=self) AttachThreadInput(self,foregroundThread,FALSE);
         }
         SetFocus(edit); pump();
-        require(GetForegroundWindow()==root && GetFocus()==edit,"selftest","Cannot activate owned fixture or establish its edit focus");
+        require(GetForegroundWindow()==root,"selftest",
+            GetWindowThreadProcessId(GetForegroundWindow(),nullptr)==GetCurrentThreadId()
+                ?"Another fixture window took foreground":"Foreground left test windows during setup");
+        require(GetFocus()==edit,"selftest","Fixture edit lost focus during setup");
     };
     auto queued=[](KeyboardReservation& reservation,DWORD vk,unsigned repeat=1) {
         KBDLLHOOKSTRUCT event{}; event.vkCode=vk;
@@ -237,13 +245,82 @@ inline int keyboardReservationLiveSelftest() {
     Signals signals; signals.tag=fixture.tag;
     KeyboardReservation reservation(signals.keyboardReserved,signals.tag);
     activate(fixture.first,firstEdit);
+    if (focusOnly) {
+        auto start=[&] {
+            activate(fixture.first,firstEdit);
+            reservation.begin(1000,fixture.second);
+            activate(fixture.second,secondEdit);
+            reservation.startCleanup();
+            require(!reservation.expired(GetTickCount64()+5000),"selftest","Cleanup must not expire as input");
+        };
+        auto hold=[&] {
+            start();
+            require(reservation.defer(GetTickCount64()+30000),"selftest","Expected a deferred return");
+        };
+        start(); reservation.end();
+        require(GetForegroundWindow()==fixture.first && GetFocus()==firstEdit && reservation.status().at("restored"),
+            "selftest","Immediate return missed original edit");
+        // Simulate a control taking focus back just after activation.
+        for (bool userTakesOver:{false,true}) {
+            start();
+            bool displaced=false;
+            reservation.waitTick=[&] {
+                if (displaced || GetFocus()!=firstEdit) return;
+                displaced=true;
+                SetFocus(fixture.first);
+                if (userTakesOver) {
+                    reservation.userClick();
+                    SetForegroundWindow(fixture.second); SetFocus(secondEdit);
+                }
+            };
+            reservation.end(); reservation.waitTick={};
+            require(displaced && reservation.status().at("restoreAttempts")== (userTakesOver?1:2) &&
+                GetFocus()==(userTakesOver?secondEdit:firstEdit),
+                "selftest","Retry must recover transient focus loss but yield to a new selection");
+        }
+        start(); reservation.userClick(); reservation.end();
+        require(GetForegroundWindow()==fixture.second && reservation.status().at("restoreOutcome")=="user_selection",
+            "selftest","Immediate cleanup overrode a physical selection");
+        hold(); reservation.userClick(); reservation.finishDeferred();
+        require(GetForegroundWindow()==fixture.second && !reservation.status().at("deferredRestore").get<bool>(),
+            "selftest","Release overrode a physical selection");
+        hold();
+        HWND popup=window(820);
+        require(popup!=nullptr,"selftest","Cannot create popup");
+        SetWindowLongPtrW(popup,GWLP_HWNDPARENT,reinterpret_cast<LONG_PTR>(fixture.second));
+        activate(popup,popup);
+        reservation.finishDeferred();
+        require(GetForegroundWindow()==fixture.first && GetFocus()==firstEdit,
+            "selftest","Owned popup prevented release");
+        hold(); activate(popup,popup); reservation.userClick(); reservation.finishDeferred();
+        require(GetForegroundWindow()==popup,"selftest","User-selected popup lost focus");
+        SetWindowLongPtrW(popup,GWLP_HWNDPARENT,0);
+        hold(); activate(popup,popup); queued(reservation,'C'); reservation.finishDeferred();
+        require(GetForegroundWindow()==popup && reservation.status().at("droppedEvents")==2 &&
+            reservation.status().at("restoreOutcome")=="foreground_changed",
+            "selftest","Unrelated foreground must not lose focus or receive buffered keys");
+        DestroyWindow(popup);
+        hold(); reservation.begin(1000,fixture.second); reservation.end();
+        require(GetForegroundWindow()==fixture.first && GetFocus()==firstEdit,
+            "selftest","Continuation lost original edit");
+        hold(); queued(reservation,'C'); reservation.userClick(); reservation.finishDeferred();
+        require(GetForegroundWindow()==fixture.second && reservation.status().at("droppedEvents")==2 &&
+            GetWindowTextLengthW(secondEdit)==0,"selftest","A click during queued return must not redirect keys");
+        hold(); DestroyWindow(firstEdit); reservation.finishDeferred();
+        require(reservation.status().at("restoreOutcome")=="origin_invalid" && GetForegroundWindow()==fixture.second,
+            "selftest","Missing original control must not trigger blind activation");
+        require(fixture.restore(),"selftest","Pre-test focus restoration failed");
+        return 0;
+    }
     SendMessageW(firstEdit,EM_SETSEL,1,1);
     available(fixture.first,"plain begin");
-    reservation.begin(1000);
+    reservation.begin(1000,fixture.second);
     activate(fixture.second,secondEdit);
     queued(reservation,'A',3); available(fixture.first,"plain end"); reservation.end(); pump();
     wchar_t text[16]{}; GetWindowTextW(firstEdit,text,16);
-    require(GetForegroundWindow()==fixture.first && GetFocus()==firstEdit && std::wstring(text)==L"xaaaz",
+    require(GetForegroundWindow()==fixture.first && GetFocus()==firstEdit,
+        "selftest","Replay did not restore original EDIT");
+    require(std::wstring(text)==L"xaaaz",
         "selftest","Replay must restore original EDIT and insert all repeats at original caret (Latin input required)");
     require(GetWindowTextLengthW(secondEdit)==0,"selftest","Model fixture must receive no buffered key");
     require(reservation.status().at("replayedEvents")==4 && !reservation.status().at("pending").get<bool>(),
@@ -253,7 +330,7 @@ inline int keyboardReservationLiveSelftest() {
     SetWindowTextW(firstEdit,L"xy"); SendMessageW(firstEdit,EM_SETSEL,1,1);
     fixture.shift(true); pump();
     require((GetAsyncKeyState(VK_LSHIFT)&0x8000)!=0,"selftest","Fixture Shift did not become held");
-    available(fixture.first,"held Shift begin"); reservation.begin(1000); pump();
+    available(fixture.first,"held Shift begin"); reservation.begin(1000,fixture.second); pump();
     require((GetAsyncKeyState(VK_LSHIFT)&0x8000)==0,"selftest","Reservation must neutralize initially held Shift");
     activate(fixture.second,secondEdit);
     queued(reservation,'B'); available(fixture.first,"held Shift end"); reservation.end(); pump();
@@ -266,18 +343,23 @@ inline int keyboardReservationLiveSelftest() {
     activate(fixture.first,firstEdit); SetWindowTextW(firstEdit,L"xy"); SendMessageW(firstEdit,EM_SETSEL,1,1);
     INPUT held{}; held.type=INPUT_KEYBOARD; held.ki.wVk='D'; held.ki.dwExtraInfo=fixture.tag;
     require(SendInput(1,&held,sizeof(held))==1,"selftest","Cannot hold fixture key"); pump();
-    available(fixture.first,"held key begin"); reservation.begin(1000);
+    available(fixture.first,"held key begin"); reservation.begin(1000,fixture.second);
     activate(fixture.second,secondEdit); available(fixture.first,"held key end"); reservation.end(); pump();
     held.ki.dwFlags=KEYEVENTF_KEYUP; SendInput(1,&held,sizeof(held)); pump();
     GetWindowTextW(firstEdit,text,16);
     require(std::wstring(text)==L"xdy","selftest","A held ordinary key must not be pressed again after the reservation");
-    available(fixture.first,"destroyed-origin begin"); reservation.begin(1000);
+    available(fixture.first,"destroyed-origin begin"); reservation.begin(1000,fixture.second);
     activate(fixture.second,secondEdit); queued(reservation,'C');
-    DestroyWindow(fixture.first); fixture.first=nullptr;
+    // This fixture has no WinEvent hook; deliver the same destruction notice.
+    DestroyWindow(fixture.first); reservation.destroyed(fixture.first); fixture.first=nullptr;
     bool rejected=false;
     try { reservation.end(); } catch (const Failure&) { rejected=true; }
     pump();
-    require(rejected && GetWindowTextLengthW(secondEdit)==0 && reservation.status().at("pending")==true,
+    const auto finalState=reservation.status();
+    require(rejected && GetWindowTextLengthW(secondEdit)==0 && finalState.at("pending")==false &&
+        finalState.at("restored")==false && finalState.at("restoreOutcome")=="origin_invalid" &&
+        finalState.at("failure")=="original_window_destroyed" && finalState.at("droppedEvents")==2 &&
+        finalState.at("replayedEvents")==0 && reservation.buffer.events[0].vk==0,
         "selftest","Destroyed original must reject restoration without sending buffered keys elsewhere");
     require(fixture.restore(),"selftest","Pre-test foreground/focus restoration failed");
     return 0;

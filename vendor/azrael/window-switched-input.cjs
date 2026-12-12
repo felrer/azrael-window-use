@@ -107,7 +107,7 @@ function unchanged(file, expected, directory) {
   const now = fileIdentity(file);
   if (now.dev !== expected.dev || now.ino !== expected.ino) throw Error('Switched input session path identity changed');
 }
-function createSwitchedInputProvider(declaration, { stateDirectory, createNativeBroker = native.createBroker, platform = process.platform, arch = process.arch, idleReleaseMs = IDLE_RELEASE_MS, onDiagnostic = () => {} } = {}) {
+function createSwitchedInputProvider(declaration, { stateDirectory, createNativeBroker = native.createBroker, platform = process.platform, arch = process.arch, idleReleaseMs = IDLE_RELEASE_MS, onDiagnostic = () => {}, onFocusReturn } = {}) {
   // One bounded counter record per thread, never a replayable history of input packets.
   const sessions = new Map(), pending = new Set(), operations = new Map(), optedOut = new Set(); let disposed = false;
   function admitOperation(thread, packet) {
@@ -195,7 +195,7 @@ function createSwitchedInputProvider(declaration, { stateDirectory, createNative
     fs.writeFileSync(s.targetsFile, bytes, { flag: 'wx', mode: 0o600 });
     s.targetsIdentity = fileIdentity(s.targetsFile); s.targetsSha256 = sha(bytes);
     // createBroker is lazy; only call() starts the native process.
-    s.broker = createNativeBroker({ runtimeDirectory, targetsFile: s.targetsFile });
+    s.broker = createNativeBroker({ runtimeDirectory, targetsFile: s.targetsFile, onFocusReturn });
     return s;
   }
   async function execute(thread, window, input, guard = async () => {}, desktop = false, cosmetic = false) {

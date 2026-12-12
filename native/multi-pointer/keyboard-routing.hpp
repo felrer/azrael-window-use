@@ -34,7 +34,25 @@ class KeyboardReservation {
     // Physical keys during the wait are buffered and trigger restoration at once.
     bool deferred=false, restoreRequested=false;
     uint64_t deferredUntil=0;
-    HWND deferredTarget=nullptr;
+    HWND modelRoot=nullptr;
+    bool userSelected=false, cleaning=false;
+    const char* restoreOutcome="idle";
+    unsigned restoreAttempts=0;
+
+    // Never infer ownership from the foreground observed at the end of input:
+    // it may already be a different application. Follow only explicit owners.
+    bool modelForeground(HWND current) const {
+        if (!modelRoot || !IsWindow(modelRoot)) return false;
+        for (unsigned depth=0; current && depth<32; ++depth) {
+            if (current==modelRoot) return true;
+            current=GetWindow(current,GW_OWNER);
+        }
+        return false;
+    }
+    bool mayRestore() const {
+        const HWND current=GetForegroundWindow();
+        return !userSelected && (current==origin.hwnd || modelForeground(current));
+    }
 
     static bool keyboardKey(unsigned vk) noexcept {
         return vk>VK_XBUTTON2 && vk!=VK_SHIFT && vk!=VK_CONTROL && vk!=VK_MENU;
@@ -80,13 +98,27 @@ class KeyboardReservation {
     // are then dropped instead of being delivered to an unverified window.
     void restoreFocus() {
         restored=false;
-        try { validateOrigin(); } catch (...) { return; }
-        if (hasDestinationFocus()) { restored=true; return; }
-        // Forced activation attaches to and always detaches from the current
-        // foreground and original input queues while restoring exact focus.
-        forceForegroundWindow(origin.hwnd,focus);
-        for (int attempt=0; attempt<100 && !hasDestinationFocus(); ++attempt) { if (waitTick) waitTick(); Sleep(2); }
-        restored=hasDestinationFocus();
+        const auto until=GetTickCount64()+240;
+        for (;;) {
+            if (!mayRestore()) { restoreOutcome=userSelected?"user_selection":"foreground_changed"; break; }
+            const auto now=GetTickCount64();
+            const bool activate=!restoreAttempts || (restoreAttempts==1 && now>=until-160);
+            // Full token/process verification is needed at activation and confirmation,
+            // not during every 2ms wait interval.
+            if (activate || hasDestinationFocus()) {
+                try { validateOrigin(); } catch (...) { restoreOutcome="origin_invalid"; break; }
+                if (hasDestinationFocus() && !userSelected) { restored=true; restoreOutcome="restored"; break; }
+            }
+            if (now>=until) { restoreOutcome="focus_unconfirmed"; break; }
+            if (activate) {
+                if (!mayRestore()) { restoreOutcome="foreground_changed"; break; }
+                ++restoreAttempts;
+                forceForegroundWindow(origin.hwnd,focus);
+            }
+            if (waitTick) waitTick();
+            Sleep(2);
+        }
+        if (!restored || restoreAttempts>1) diagnostic("INFO","focus_return",restoreOutcome);
     }
     void send(const KeyboardBuffer::Event& event,bool destination) {
         if (destination) requireDestination();
@@ -106,7 +138,7 @@ public:
     bool intercept(const KBDLLHOOKSTRUCT& event) noexcept {
         if (event.flags&LLKHF_INJECTED) return false;
         if (deferred) { buffer.append({event.vkCode,event.scanCode,event.flags}); restoreRequested=true; return true; }
-        if (!active()) return false;
+        if (!active() && !finishing) return false;
         buffer.append({event.vkCode,event.scanCode,event.flags});
         if (buffer.count>=KeyboardBuffer::highWater) requestAbort("buffer_high_water");
         if (buffer.overflow) failure="buffer_overflow";
@@ -117,7 +149,8 @@ public:
             modelHeld[event.vkCode]=(event.flags&LLKHF_UP)==0;
     }
     void destroyed(HWND window) noexcept {
-        if (!active()) return;
+        if (!active() && !deferred) return;
+        if (window==modelRoot) modelRoot=nullptr;
         if (window==origin.hwnd) rootDestroyed=true;
         if (window==focus) focusDestroyed=true;
         if (rootDestroyed || focusDestroyed) requestAbort("original_window_destroyed");
@@ -126,22 +159,23 @@ public:
         if (!active() || abortRequested) return false;
         abortRequested=true; failure=reason; return true;
     }
-    bool expired(uint64_t now) const noexcept { return active() && now>=deadline; }
+    void startCleanup() noexcept { cleaning=true; }
+    bool expired(uint64_t now) const noexcept { return active() && !cleaning && now>=deadline; }
     bool takeAbortNotification() noexcept {
         if (!abortRequested || abortNotified) return false;
         abortNotified=true; return true;
     }
     json status() const {
         return {{"active",active()},{"bufferedEvents",buffer.count},{"replayedEvents",replayed},{"droppedEvents",dropped},
-            {"restored",restored},{"pending",active() || deliveryUncertain || buffer.overflow || buffer.delivered<buffer.count},
+            {"restoreOutcome",restoreOutcome},{"restoreAttempts",restoreAttempts},{"restored",restored},{"pending",active() || deliveryUncertain || buffer.overflow || buffer.delivered<buffer.count},
             {"failure",*failure?json(failure):json(nullptr)},{"abortRequested",abortRequested},{"deferredRestore",deferred}};
     }
-    void begin(unsigned maxMs) {
+    void begin(unsigned maxMs, HWND targetRoot) {
         // A following operation inside the deferral keeps the original user
         // window as the restore destination; nothing is restored in between.
         bool resume=false;
         if (deferred) {
-            if (restoreRequested) finishDeferred();
+            if (!mayRestore() || deferredDue(GetTickCount64())) finishDeferred();
             else { deferred=false; try { validateOrigin(); resume=true; } catch (...) {} }
         }
         require(!active(),"keyboard_reservation","A keyboard reservation is already active");
@@ -164,6 +198,8 @@ public:
         focus=info.hwndFocus?info.hwndFocus:origin.hwnd; focusThread=GetWindowThreadProcessId(focus,nullptr);
         validateOrigin(); requireDestination();
         }
+        modelRoot=targetRoot; userSelected=cleaning=false;
+        restoreOutcome="active"; restoreAttempts=0;
         buffer.reset(); initial.fill(false); neutralized.fill(false); modelHeld.fill(false);
         restored=false; abortRequested=abortNotified=false; failure=""; replayed=0; dropped=0;
         // Sample before injecting releases: GetAsyncKeyState is shared logical
@@ -181,34 +217,40 @@ public:
     // Ends model suppression without restoring focus; restoration happens at
     // deferredUntil, on the next physical key, or never after a user click.
     bool defer(uint64_t until) {
-        if (!active() || deliveryUncertain || *failure || abortRequested || buffer.overflow || buffer.delivered!=buffer.count) return false;
+        if (!active() || !mayRestore() || deliveryUncertain || *failure || abortRequested || buffer.overflow || buffer.delivered!=buffer.count) return false;
         for (unsigned vk=1;vk<256;++vk) if (neutralized[vk]) return false;
         finishing=true;
         try { for (unsigned vk=1;vk<256;++vk) if (modelHeld[vk]) { send(key(vk,true),false); modelHeld[vk]=false; } }
         catch (...) { finishing=false; if (!*failure) failure="restore_or_delivery_failed"; throw; }
-        deferredTarget=GetAncestor(GetForegroundWindow(),GA_ROOT);
+        restoreOutcome="deferred";
         deferredUntil=until; restoreRequested=false; restored=false; deferred=true;
         reserved.store(false); finishing=false;
         return true;
     }
     bool deferredDue(uint64_t now) const noexcept { return deferred && (restoreRequested || now>=deferredUntil); }
-    void cancelDeferredByUser() noexcept { if (deferred && !restoreRequested) deferred=false; }
+    void userClick() noexcept {
+        if (!active() && !deferred && !finishing) return;
+        userSelected=true;
+        if (deferred && !restoreRequested) { deferred=false; restoreOutcome="user_selection"; }
+    }
     void finishDeferred() {
         if (!deferred) return;
         deferred=false;
-        // Restore only if the user has not moved focus themselves meanwhile.
-        const bool restore=GetAncestor(GetForegroundWindow(),GA_ROOT)==deferredTarget;
-        if (restore) restoreFocus();
-        // Buffered keys go to the restored window, or to the window the user chose.
-        const bool deliver=!restore || restored;
         finishing=true;
         try {
+            restoreFocus();
             while (buffer.delivered<buffer.count) {
-                if (deliver) { send(buffer.events[buffer.delivered],false); ++replayed; } else ++dropped;
+                if (restored && !userSelected && hasDestinationFocus()) { send(buffer.events[buffer.delivered],true); ++replayed; } else ++dropped;
                 SecureZeroMemory(&buffer.events[buffer.delivered],sizeof(KeyboardBuffer::Event));
                 ++buffer.delivered;
             }
-        } catch (...) { finishing=false; buffer.delivered=buffer.count; throw; }
+        } catch (...) {
+            finishing=false; restoreRequested=false;
+            dropped+=buffer.count-buffer.delivered;
+            SecureZeroMemory(buffer.events.data(),sizeof(KeyboardBuffer::Event)*buffer.count);
+            buffer.delivered=buffer.count;
+            throw;
+        }
         finishing=false; restoreRequested=false;
     }
     void end() {
@@ -217,6 +259,7 @@ public:
             return;
         }
         require(!deliveryUncertain,"keyboard_delivery","Uncertain keyboard delivery requires explicit recovery; replay is disabled");
+        startCleanup();
         finishing=true;
         try {
             // Covers a watchdog/disconnect handoff after broker releases its

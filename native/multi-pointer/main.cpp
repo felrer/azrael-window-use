@@ -20,6 +20,7 @@ int wmain(int argc, wchar_t** argv) {
         if (argc==2 && std::wstring(argv[1])==L"--curve-selftest") return mp::curveSelftest();
         if (argc==2 && std::wstring(argv[1])==L"--batch-selftest") return mp::batchSelftest();
         if (argc==2 && std::wstring(argv[1])==L"--keyboard-reservation-selftest") return mp::keyboardReservationSelftest();
+        if (argc==2 && std::wstring(argv[1])==L"--focus-return-live-selftest") return mp::keyboardReservationLiveSelftest(true);
         if (argc==2 && std::wstring(argv[1])==L"--keyboard-reservation-live-selftest") return mp::keyboardReservationLiveSelftest();
         if (argc==2 && std::wstring(argv[1])==L"--autonomous-startup-selftest") return mp::autonomousStartupSelftest();
         if (argc==2 && std::wstring(argv[1])==L"--keyboard-interruption-selftest") return mp::keyboardInterruptionSelftest();

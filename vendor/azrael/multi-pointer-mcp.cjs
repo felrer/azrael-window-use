@@ -69,7 +69,7 @@ function verifyRuntime(directory){
  for(const f of m.files){if(typeof f.path!=='string'||!['azrael-multi-pointer.exe','THIRD_PARTY_NOTICES.md'].includes(f.path)||seen.has(f.path)||!/^[a-f0-9]{64}$/.test(f.sha256)||!Number.isSafeInteger(f.bytes)||f.bytes<1)throw Error('Invalid runtime member');seen.add(f.path);const p=plainFile(path.join(directory,f.path));const b=fs.readFileSync(p);if(b.length!==f.bytes||crypto.createHash('sha256').update(b).digest('hex')!==f.sha256)throw Error('Runtime integrity mismatch');if(f.path==='azrael-multi-pointer.exe')executable=p;}
  if(!executable||fs.readdirSync(directory).some(name=>name!=='manifest.json'&&!seen.has(name)))throw Error('Runtime executable missing or unrecorded runtime file');return {directory:path.resolve(directory),executable,manifest:m,manifestSha256:crypto.createHash('sha256').update(fs.readFileSync(manifestFile)).digest('hex'),sourceSha256:m.sourceSha256};
 }
-function createBroker({runtimeDirectory,targetsFile,spawnProcess=spawn}){
+function createBroker({runtimeDirectory,targetsFile,spawnProcess=spawn,onFocusReturn}){
  if(process.platform!=='win32'||process.arch!=='x64')throw Error('Multi-pointer requires local Windows x64');
  const runtime=verifyRuntime(runtimeDirectory),targets=plainFile(targetsFile);if(fs.statSync(targets).size>65536)throw Error('Target allowlist too large');
  let child,reader,pending,sequence=0,operationSequence=0,closed=false,failed=false,stderr='',startupRejected=false,spawnRejected=false,replySeen=false,firstFailure,closing;
@@ -83,6 +83,7 @@ function createBroker({runtimeDirectory,targetsFile,spawnProcess=spawn}){
   if(pending){clearTimeout(pending.timer);pending.reject(error);pending=null;}
  }
  function stderrLine(line){try{const r=JSON.parse(line);if(r.component!=='multi-pointer'||!token(r.event))return;
+  if(r.event==='focus_return' && ['user_selection','foreground_changed','origin_invalid','focus_unconfirmed','restored'].includes(r.code))onFocusReturn?.(r.code);
   events.push({event:r.event,...(token(r.code)?{code:r.code}:{}),...(Number.isSafeInteger(r.win32Error)&&r.win32Error>=0?{win32Error:r.win32Error}:{})});if(events.length>8)events.shift();}catch{}}
  function start(){if(child)return;if(closed||failed)throw Error('Broker is closed');child=spawnProcess(runtime.executable,['--targets',targets],{windowsHide:true,stdio:['pipe','pipe','pipe']});
   child.stderr.on('data',b=>{stderr+=b;let newline;while((newline=stderr.indexOf('\n'))>=0){stderrLine(stderr.slice(0,newline));stderr=stderr.slice(newline+1);}stderr=stderr.slice(-8192);});child.on('error',e=>{
