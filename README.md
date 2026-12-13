@@ -4,6 +4,8 @@
 
 <p align="center">AI 에이전트가 창 하나를 맡아 조작하는 동안, 마우스와 키보드는 내가 계속 씁니다.</p>
 
+<p align="center"><b>한국어</b> · <a href="README.en.md">English</a></p>
+
 <p align="center"><a href="https://github.com/felrer/azrael-window-use/releases/latest"><b>최신 버전 내려받기</b></a> · <a href="#시작하기">시작하기</a> · <a href="docs/README.md">문서</a></p>
 
 ![사용자가 편집기에서 일하는 동안 에이전트 커서가 다른 창을 조작하는 모습](docs/images/side-by-side.svg)
