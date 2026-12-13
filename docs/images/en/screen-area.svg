@@ -1,0 +1,72 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 420" width="880" height="420" role="img" aria-label="A screen split into a 3×2 grid, with agent windows in work cells and your window in the user priority cells" font-family="system-ui,-apple-system,'Segoe UI','Malgun Gothic','Apple SD Gothic Neo','Noto Sans KR',sans-serif">
+<title>A screen split into a 3×2 grid, with agent windows in work cells and your window in the user priority cells</title>
+<defs>
+<path id="a" d="M4.00195 3.4415497343C4.00195 3.1320511739 4.1215309319 2.8345209078 4.3357153221 2.6111055864C4.5498997123 2.3876902649 4.8421225609 2.2556688073 5.1513458046 2.2426172026C5.4605690484 2.229565598 5.7628773917 2.336493256 5.9951261631 2.5410656565L12.2635697013 8.0625180813C12.4465240796 8.2236703498 12.5760508094 8.436728127 12.6349053092 8.6733258998C12.6937598089 8.9099236725 12.6791497063 9.1588359765 12.5930201219 9.3869237949C12.5068905375 9.6150116132 12.3533279196 9.8114532396 12.152776875 9.950095357C11.9522258305 10.0887374744 11.7142015737 10.163002159 11.4703935381 10.163002159L8.6969575531 10.163002159C8.4975391132 10.163002159 8.3012644284 10.2127001703 8.1258761564 10.3076036379C7.9504878843 10.4025071056 7.8015158823 10.5396237962 7.6924267839 10.7065587619L6.2064807692 12.9804463501C6.0650764742 13.1968320521 5.8575799043 13.3617733396 5.614873841 13.4507211527C5.3721677776 13.5396689659 5.1072277263 13.5478679936 4.8594860772 13.4740979324C4.611744428 13.4003278711 4.3944458981 13.2485326021 4.2399321448 13.0413045955C4.0854183916 12.8340765889 4.00195 12.5824946292 4.00195 12.324002953Z"/>
+<symbol id="agent" viewBox="3 1.3 10.7 13.2"><use href="#a" fill="currentColor" stroke="#fff" stroke-width=".9" stroke-linejoin="round"/></symbol>
+<symbol id="user" viewBox="-1 -1 14 21"><path d="M0.46541 0.37728L11.61836 11.84888A0.48 0.48 0 0 1 11.3284 12.66041L8.18424 13.0177A0.2 0.2 0 0 0 8.02793 13.30586L9.98111 17.21223A0.4 0.4 0 0 1 9.82249 17.73801L7.8021 18.89787A0.4 0.4 0 0 1 7.25313 18.74493L4.75551 14.24029A0.18 0.18 0 0 0 4.48285 14.18929L0.83388 17.2301A0.42 0.42 0 0 1 0.14501 16.9098L0.05334 0.54593A0.24 0.24 0 0 1 0.46541 0.37728Z" fill="#10131c"/><path d="M1.26269 2.54583L10.03552 11.56931A0.18 0.18 0 0 1 9.92679 11.87363L6.96958 12.20968A0.36 0.36 0 0 0 6.68824 12.72837L8.83636 17.02462A0.18 0.18 0 0 1 8.76498 17.26122L7.96789 17.71881A0.18 0.18 0 0 1 7.72085 17.64999L5.13213 12.98104A0.36 0.36 0 0 0 4.58682 12.87905L1.37192 15.55813A0.18 0.18 0 0 1 1.07669 15.42086L1.00515 2.65123A0.15 0.15 0 0 1 1.26269 2.54583Z" fill="#fff"/></symbol>
+<symbol id="wu" viewBox="0 0 256 256"><rect width="256" height="256" rx="56" fill="#242426"/><g opacity=".5" transform="translate(170 103) scale(10.859375) translate(-8.5 -8)"><use href="#a" fill="#34D399" stroke="#fff" stroke-width=".9" stroke-linejoin="round"/></g><g transform="translate(118 146) scale(10.859375) translate(-8.5 -8)"><use href="#a" fill="#A78BFA" stroke="#fff" stroke-width=".9" stroke-linejoin="round"/></g></symbol>
+<filter id="lift" x="-30%" y="-30%" width="160%" height="170%"><feDropShadow dx="0" dy="2" stdDeviation="2" flood-color="#242426" flood-opacity=".25"/></filter>
+</defs>
+<rect width="880" height="420" rx="24" fill="#EDE9FE"/>
+<rect x="28" y="24" width="552" height="344" rx="16" fill="#fff"/>
+<text x="44" y="51" font-size="14" font-weight="700" fill="#242426">Your screen</text>
+<rect x="44" y="68" width="168" height="138" rx="10" fill="#F5F3FF" stroke="#DDD6FE" stroke-width="1.5"/>
+<rect x="220" y="68" width="168" height="138" rx="10" fill="#F5F3FF" stroke="#DDD6FE" stroke-width="1.5"/>
+<rect x="396" y="68" width="168" height="138" rx="10" fill="#E0F2FE" stroke="#7DD3FC" stroke-width="1.5" stroke-dasharray="5 4"/>
+<rect x="44" y="214" width="168" height="138" rx="10" fill="#F5F3FF" stroke="#DDD6FE" stroke-width="1.5"/>
+<rect x="220" y="214" width="168" height="138" rx="10" fill="#F5F3FF" stroke="#DDD6FE" stroke-width="1.5"/>
+<rect x="396" y="214" width="168" height="138" rx="10" fill="#E0F2FE" stroke="#7DD3FC" stroke-width="1.5" stroke-dasharray="5 4"/>
+<rect x="52" y="76" width="152" height="122" rx="9" fill="#fff" stroke="#A78BFA" stroke-width="2"/><circle cx="66" cy="89" r="3" fill="#D7DAE6"/><circle cx="76" cy="89" r="3" fill="#D7DAE6"/><circle cx="86" cy="89" r="3" fill="#D7DAE6"/>
+<rect x="64" y="104" width="96" height="7" rx="3.5" fill="#E4E6F1"/>
+<rect x="64" y="119" width="70" height="7" rx="3.5" fill="#E4E6F1"/>
+<rect x="64" y="134" width="108" height="7" rx="3.5" fill="#E4E6F1"/>
+<rect x="52" y="222" width="328" height="122" rx="9" fill="#fff" stroke="#34D399" stroke-width="2"/><circle cx="66" cy="235" r="3" fill="#D7DAE6"/><circle cx="76" cy="235" r="3" fill="#D7DAE6"/><circle cx="86" cy="235" r="3" fill="#D7DAE6"/>
+<rect x="64" y="250" width="180" height="7" rx="3.5" fill="#E4E6F1"/>
+<rect x="64" y="265" width="240" height="7" rx="3.5" fill="#E4E6F1"/>
+<rect x="64" y="280" width="130" height="7" rx="3.5" fill="#E4E6F1"/>
+<text x="304" y="134" font-size="20" font-weight="700" fill="#A78BFA" text-anchor="middle">2</text>
+<text x="304" y="156" font-size="12.5" font-weight="400" fill="#55566A" text-anchor="middle">Free work cell</text>
+<rect x="404" y="98" width="152" height="220" rx="9" fill="#fff" stroke="#7DD3FC" stroke-width="2"/><circle cx="418" cy="111" r="3" fill="#D7DAE6"/><circle cx="428" cy="111" r="3" fill="#D7DAE6"/><circle cx="438" cy="111" r="3" fill="#D7DAE6"/>
+<text x="480" y="88" font-size="12.5" font-weight="700" fill="#0369A1" text-anchor="middle">User priority</text>
+<rect x="416" y="128" width="110" height="7" rx="3.5" fill="#E4E6F1"/>
+<rect x="416" y="143" width="84" height="7" rx="3.5" fill="#E4E6F1"/>
+<rect x="416" y="158" width="122" height="7" rx="3.5" fill="#E4E6F1"/>
+<rect x="416" y="173" width="66" height="7" rx="3.5" fill="#E4E6F1"/>
+<rect x="416" y="203" width="104" height="7" rx="3.5" fill="#E4E6F1"/>
+<rect x="416" y="218" width="90" height="7" rx="3.5" fill="#E4E6F1"/>
+<use href="#agent" x="118" y="142" width="26" height="32" color="#A78BFA" filter="url(#lift)"/>
+<rect x="124" y="170" width="72" height="24" rx="12" fill="#6D28D9"/><text x="160" y="186.5" font-size="12.5" font-weight="700" fill="#fff" text-anchor="middle">Agent 1</text>
+<use href="#agent" x="250" y="286" width="26" height="32" color="#34D399" filter="url(#lift)"/>
+<rect x="278" y="312" width="72" height="24" rx="12" fill="#047857"/><text x="314" y="328.5" font-size="12.5" font-weight="700" fill="#fff" text-anchor="middle">Agent 2</text>
+<use href="#user" x="484" y="240" width="22" height="33" filter="url(#lift)"/>
+<text x="216" y="395" font-size="13" font-weight="600" fill="#6D28D9" text-anchor="middle">Windows an agent controls go into work cells</text>
+<text x="480" y="395" font-size="13" font-weight="600" fill="#0369A1" text-anchor="middle">Other windows stay put</text>
+<rect x="596" y="24" width="256" height="344" rx="16" fill="#fff"/>
+<text x="614" y="51" font-size="14" font-weight="700" fill="#242426">Change it in settings</text>
+<rect x="614.0" y="70.0" width="30.7" height="30.0" rx="5" fill="#DDD6FE" stroke="#C4B5FD" stroke-width="1.2"/>
+<rect x="648.7" y="70.0" width="30.7" height="30.0" rx="5" fill="#DDD6FE" stroke="#C4B5FD" stroke-width="1.2"/>
+<rect x="683.3" y="70.0" width="30.7" height="30.0" rx="5" fill="#E0F2FE" stroke="#7DD3FC" stroke-width="1.2" stroke-dasharray="3 2.5"/>
+<rect x="614.0" y="104.0" width="30.7" height="30.0" rx="5" fill="#DDD6FE" stroke="#C4B5FD" stroke-width="1.2"/>
+<rect x="648.7" y="104.0" width="30.7" height="30.0" rx="5" fill="#DDD6FE" stroke="#C4B5FD" stroke-width="1.2"/>
+<rect x="683.3" y="104.0" width="30.7" height="30.0" rx="5" fill="#E0F2FE" stroke="#7DD3FC" stroke-width="1.2" stroke-dasharray="3 2.5"/>
+<text x="728" y="97" font-size="14" font-weight="700" fill="#242426">3 × 2</text>
+<text x="728" y="117" font-size="12" font-weight="400" fill="#55566A">Default</text>
+<rect x="614.0" y="154.0" width="48.0" height="64.0" rx="5" fill="#DDD6FE" stroke="#C4B5FD" stroke-width="1.2"/>
+<rect x="666.0" y="154.0" width="48.0" height="64.0" rx="5" fill="#E0F2FE" stroke="#7DD3FC" stroke-width="1.2" stroke-dasharray="3 2.5"/>
+<text x="728" y="181" font-size="14" font-weight="700" fill="#242426">2 × 1</text>
+<text x="728" y="201" font-size="12" font-weight="400" fill="#55566A">Half and half</text>
+<rect x="614.0" y="238.0" width="22.0" height="30.0" rx="5" fill="#DDD6FE" stroke="#C4B5FD" stroke-width="1.2"/>
+<rect x="640.0" y="238.0" width="22.0" height="30.0" rx="5" fill="#DDD6FE" stroke="#C4B5FD" stroke-width="1.2"/>
+<rect x="666.0" y="238.0" width="22.0" height="30.0" rx="5" fill="#DDD6FE" stroke="#C4B5FD" stroke-width="1.2"/>
+<rect x="692.0" y="238.0" width="22.0" height="30.0" rx="5" fill="#DDD6FE" stroke="#C4B5FD" stroke-width="1.2"/>
+<rect x="614.0" y="272.0" width="22.0" height="30.0" rx="5" fill="#E0F2FE" stroke="#7DD3FC" stroke-width="1.2" stroke-dasharray="3 2.5"/>
+<rect x="640.0" y="272.0" width="22.0" height="30.0" rx="5" fill="#E0F2FE" stroke="#7DD3FC" stroke-width="1.2" stroke-dasharray="3 2.5"/>
+<rect x="666.0" y="272.0" width="22.0" height="30.0" rx="5" fill="#E0F2FE" stroke="#7DD3FC" stroke-width="1.2" stroke-dasharray="3 2.5"/>
+<rect x="692.0" y="272.0" width="22.0" height="30.0" rx="5" fill="#E0F2FE" stroke="#7DD3FC" stroke-width="1.2" stroke-dasharray="3 2.5"/>
+<text x="728" y="265" font-size="14" font-weight="700" fill="#242426">4 × 2</text>
+<text x="728" y="285" font-size="12" font-weight="400" fill="#55566A">Bottom row is yours</text>
+<rect x="614" y="330" width="12" height="12" rx="3" fill="#DDD6FE" stroke="#C4B5FD"/>
+<text x="632" y="340.5" font-size="12" font-weight="400" fill="#55566A">Work cell</text>
+<rect x="716" y="330" width="12" height="12" rx="3" fill="#E0F2FE" stroke="#7DD3FC" stroke-dasharray="3 2.5"/>
+<text x="734" y="340.5" font-size="12" font-weight="400" fill="#55566A">User priority</text>
+</svg>
