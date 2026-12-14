@@ -8,6 +8,10 @@
 
 <p align="center"><a href="https://github.com/felrer/azrael-window-use/releases/latest"><b>최신 버전 내려받기</b></a> · <a href="#시작하기">시작하기</a> · <a href="#권한">권한</a> · <a href="#개발">개발</a></p>
 
+<p align="center"><a href="docs/media/window-use-demo.mp4"><img src="docs/media/window-use-demo.webp" width="860" alt="에이전트 둘이 각자의 커서로 Paint에 풍경을 그리고 Blender에서 로봇을 조립하는 동안 사용자 커서는 제자리에 있는 녹화 화면"></a></p>
+
+<p align="center"><sub>한 번에 이어서 찍은 실제 화면을 4–8배속으로 편집했습니다. 작업 순서는 미리 정해 두었습니다. <a href="docs/media/window-use-demo.mp4">영상 보기 (44초)</a></sub></p>
+
 ![사용자가 편집기에서 일하는 동안 에이전트 커서가 다른 창을 조작하는 모습](docs/images/side-by-side.svg)
 
 Window Use는 MCP 클라이언트에 창을 보고 조작하는 도구를 제공하는 Windows 프로그램입니다. Azrael, VS Code, Node.js 없이 단독으로 실행됩니다.

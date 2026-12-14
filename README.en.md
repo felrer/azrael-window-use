@@ -8,6 +8,10 @@
 
 <p align="center"><a href="https://github.com/felrer/azrael-window-use/releases/latest"><b>Download the latest version</b></a> · <a href="#getting-started">Getting started</a> · <a href="#permissions">Permissions</a> · <a href="#development">Development</a></p>
 
+<p align="center"><a href="docs/media/window-use-demo.mp4"><img src="docs/media/window-use-demo.webp" width="860" alt="Screen recording of two agents, each with its own cursor, painting a landscape in Paint and building a robot in Blender while the user's cursor stays in place"></a></p>
+
+<p align="center"><sub>Real screen recording, one take, played at 4–8× speed. The steps were scripted in advance. <a href="docs/media/window-use-demo.mp4">Watch the video (44 s)</a></sub></p>
+
 ![An agent cursor operates another window while the user works in an editor](docs/images/en/side-by-side.svg)
 
 Window Use is a Windows program that gives MCP clients tools for seeing and operating windows. It runs on its own, without Azrael, VS Code or Node.js. The app's interface is in Korean, so on-screen labels appear in parentheses below.
