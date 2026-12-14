@@ -17,6 +17,8 @@ class DrainFixture {
     form.Controls.Add(box);
     Action save=()=>{ try { File.WriteAllText(report+".text",box.Text); } catch(IOException) {} };
     box.TextChanged+=(s,e)=>{ if(delay>0 && box.Text.Length>0)Thread.Sleep(delay); save(); };
+    Action<bool> active=value=>{ try { File.WriteAllText(report+".active",value?"1":"0"); } catch(IOException) {} };
+    form.Activated+=(s,e)=>active(true); form.Deactivate+=(s,e)=>active(false);
     form.Shown+=(s,e)=>{
       form.Activate(); box.Focus(); save();
       var point=box.PointToScreen(new Point(box.Width/2,box.Height/2)); var self=Process.GetCurrentProcess();

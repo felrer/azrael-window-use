@@ -256,6 +256,7 @@ class Broker {
         keyboardResult=ui.beginKeyboardReservation(budget,target(p).hwnd);
     }
     json inputDrain;
+    std::array<DWORD,2> drainThreads{};
     // Hook receipts acknowledge insertion, not application dispatch. Before
     // focus leaves the target, wait (bounded) until the system has posted our
     // input, the target answers a message and its root and focused threads are
@@ -267,13 +268,14 @@ class Broker {
         auto remaining=[&]{ const auto now=GetTickCount64(); return now<deadline ? deadline-now : 0ull; };
         std::this_thread::sleep_for(std::chrono::milliseconds(20));
         const HWND root=GetAncestor(GetForegroundWindow(),GA_ROOT);
-        bool queueEmpty=true, roundTrip=true; bool chromium=false;
+        bool queueEmpty=true, roundTrip=true; bool chromium=false; drainThreads={};
         const DWORD self=GetCurrentThreadId(), thread=root?GetWindowThreadProcessId(root,nullptr):0;
         if (thread && thread!=self) {
             DWORD_PTR ignored=0;
             roundTrip=SendMessageTimeoutW(root,WM_NULL,0,0,SMTO_ABORTIFHUNG,static_cast<UINT>(std::max<uint64_t>(1,remaining())),&ignored)!=0;
             GUITHREADINFO info{sizeof(info)};
             const DWORD focused=GetGUIThreadInfo(thread,&info) && info.hwndFocus?GetWindowThreadProcessId(info.hwndFocus,nullptr):0;
+            drainThreads={thread,focused};
             InputWaitProbe probe(thread,focused);
             unsigned idle=0; uint64_t quietSince=0; queueEmpty=false;
             while (roundTrip && !queueEmpty && remaining()) {
@@ -293,6 +295,7 @@ class Broker {
         inputDrain={{"drained",drained},{"queueEmpty",queueEmpty},{"roundTrip",roundTrip},{"chromium",chromium},{"elapsedMs",GetTickCount64()-started}};
         return drained;
     }
+    static constexpr unsigned undrainedHoldMs=8000;
     bool endKeyboard(unsigned holdMs=0) {
         if (!reservationOwned) return true;
         reservationOwned=false;
@@ -300,10 +303,20 @@ class Broker {
         const bool released=releaseHeld();
         restoreUserAfterFailure();
         inputDrain=nullptr;
-        // An unconfirmed drain keeps focus on the target for 2s instead of
-        // risking keys landing in the restored window.
-        if ((delivered || activationDelivered) && !drainTargetInput()) holdMs=std::max(holdMs,2000u);
-        try { keyboardResult=ui.endKeyboardReservation(holdMs); }
+        // Keys a slow target has not consumed are lost when it loses focus. An
+        // unconfirmed drain therefore keeps focus there until its threads wait
+        // for messages again, for at most 8s; a user key or click ends it sooner.
+        std::function<bool()> settled;
+        if ((delivered || activationDelivered) && !drainTargetInput() && holdMs<undrainedHoldMs) {
+            holdMs=undrainedHoldMs;
+            settled=[probe=std::make_shared<InputWaitProbe>(drainThreads[0],drainThreads[1]),next=uint64_t{0},idle=0u]() mutable {
+                // Runs on the hook thread; a sample reads every thread in the system.
+                const auto now=GetTickCount64(); if (now<next) return false;
+                next=now+100; idle=probe->sample()==InputWait::idle?idle+1:0;
+                return idle>=2;
+            };
+        }
+        try { keyboardResult=ui.endKeyboardReservation(holdMs,std::move(settled)); }
         catch (...) { keyboardResult=ui.keyboardReservationState(); return false; }
         return released;
     }

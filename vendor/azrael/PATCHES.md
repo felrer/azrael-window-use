@@ -54,3 +54,5 @@ The read adjustment preserves bounded field retrieval and prevents a future host
 - The user cursor replacement follows the shape Windows shows, in twelve approved shapes generated from `src/assets/user-cursor-shapes.cjs`. Agent cursors keep their arrow.
 
 - The drain above never saw pending keys: `GetQueueStatus` reports the calling thread only, and sent messages overtake queued input. The last characters typed could land in the user's window. The drain now reads the scheduler wait state of the target's root and focused threads, and activation no longer joins the input queues of the old and new foreground windows at the same time. `scripts/verify-input-drain.cjs` checks it on the desktop with two owned windows.
+
+- After an unconfirmed drain the broker returned focus on a fixed 2 s timer, and a target that was still working lost the remaining characters. It now samples the target every 100 ms and returns focus once the input is consumed, for at most 8 s. A user key or click still returns it at once, so characters pending at that moment can be lost.

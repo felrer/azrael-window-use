@@ -133,6 +133,8 @@ class KeyboardReservation {
 public:
     KeyboardBuffer buffer;
     std::function<void()> waitTick;
+    // Set while a deferral only waits for the target to consume model input.
+    std::function<bool()> settled;
     KeyboardReservation(std::atomic<bool>& active,ULONG_PTR& ownTag):reserved(active),tag(ownTag) {}
     bool active() const noexcept { return reserved.load(); }
     bool intercept(const KBDLLHOOKSTRUCT& event) noexcept {
@@ -216,18 +218,19 @@ public:
     }
     // Ends model suppression without restoring focus; restoration happens at
     // deferredUntil, on the next physical key, or never after a user click.
-    bool defer(uint64_t until) {
+    bool defer(uint64_t until, std::function<bool()> whenSettled={}) {
         if (!active() || !mayRestore() || deliveryUncertain || *failure || abortRequested || buffer.overflow || buffer.delivered!=buffer.count) return false;
         for (unsigned vk=1;vk<256;++vk) if (neutralized[vk]) return false;
         finishing=true;
         try { for (unsigned vk=1;vk<256;++vk) if (modelHeld[vk]) { send(key(vk,true),false); modelHeld[vk]=false; } }
         catch (...) { finishing=false; if (!*failure) failure="restore_or_delivery_failed"; throw; }
+        settled=std::move(whenSettled);
         restoreOutcome="deferred";
         deferredUntil=until; restoreRequested=false; restored=false; deferred=true;
         reserved.store(false); finishing=false;
         return true;
     }
-    bool deferredDue(uint64_t now) const noexcept { return deferred && (restoreRequested || now>=deferredUntil); }
+    bool deferredDue(uint64_t now) const { return deferred && (restoreRequested || now>=deferredUntil || (settled && settled())); }
     void userClick() noexcept {
         if (!active() && !deferred && !finishing) return;
         userSelected=true;

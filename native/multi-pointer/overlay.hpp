@@ -463,10 +463,10 @@ public:
             refreshUserOverlay(); result=keyboardReservation.status();
         }); return result;
     }
-    json endKeyboardReservation(unsigned holdMs=0) {
+    json endKeyboardReservation(unsigned holdMs=0, std::function<bool()> settled={}) {
         json result; invoke([&] {
             inputSafety.setPhase(3);
-            try { if (!(holdMs && keyboardReservation.defer(GetTickCount64()+holdMs))) keyboardReservation.end(); }
+            try { if (!(holdMs && keyboardReservation.defer(GetTickCount64()+holdMs,std::move(settled)))) keyboardReservation.end(); }
             catch (const Failure& e) { if (!keyboardReservation.active()) inputSafety.setGate(1,false); refreshUserOverlay(); throw Failure(e.code,e.what(),keyboardReservation.status()); }
             inputSafety.setGate(1,false);
             refreshUserOverlay(); result=keyboardReservation.status();

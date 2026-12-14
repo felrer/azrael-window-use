@@ -281,6 +281,13 @@ inline int keyboardReservationLiveSelftest(bool focusOnly=false) {
         start(); reservation.userClick(); reservation.end();
         require(GetForegroundWindow()==fixture.second && reservation.status().at("restoreOutcome")=="user_selection",
             "selftest","Immediate cleanup overrode a physical selection");
+        start(); bool consumed=false;
+        require(reservation.defer(GetTickCount64()+30000,[&] { return consumed; }) && !reservation.deferredDue(GetTickCount64()),
+            "selftest","Return did not wait for the target");
+        consumed=true;
+        require(reservation.deferredDue(GetTickCount64()),"selftest","Return did not follow the consumed input");
+        reservation.finishDeferred();
+        require(GetForegroundWindow()==fixture.first,"selftest","Return after consumed input missed the original window");
         hold(); reservation.userClick(); reservation.finishDeferred();
         require(GetForegroundWindow()==fixture.second && !reservation.status().at("deferredRestore").get<bool>(),
             "selftest","Release overrode a physical selection");
