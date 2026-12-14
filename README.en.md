@@ -2,7 +2,7 @@
 
 <h1 align="center">Azrael Window Use</h1>
 
-<p align="center">AI agents operate Windows apps while you keep using your mouse and keyboard.</p>
+<p align="center"><b>Not Skydive. But it runs on Windows.</b><br>Let AI agents use your apps while you keep your own cursor.</p>
 
 <p align="center"><a href="README.md">한국어</a> · <b>English</b></p>
 
