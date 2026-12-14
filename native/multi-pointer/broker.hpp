@@ -309,11 +309,16 @@ class Broker {
         std::function<bool()> settled;
         if ((delivered || activationDelivered) && !drainTargetInput() && holdMs<undrainedHoldMs) {
             holdMs=undrainedHoldMs;
-            settled=[probe=std::make_shared<InputWaitProbe>(drainThreads[0],drainThreads[1]),next=uint64_t{0},idle=0u]() mutable {
+            settled=[probe=std::make_shared<InputWaitProbe>(drainThreads[0],drainThreads[1]),next=uint64_t{0},idle=0u,still=0u]() mutable {
                 // Runs on the hook thread; a sample reads every thread in the system.
                 const auto now=GetTickCount64(); if (now<next) return false;
-                next=now+100; idle=probe->sample()==InputWait::idle?idle+1:0;
-                return idle>=2;
+                next=now+100;
+                // A thread between two keys can look idle in a single sample, so
+                // ask that it did not run either. Animated windows always run;
+                // accept them after half a second of waiting in every sample.
+                const bool waiting=probe->sample()==InputWait::idle;
+                idle=waiting?idle+1:0; still=waiting && probe->still()?still+1:0;
+                return still>=2 || idle>=5;
             };
         }
         try { keyboardResult=ui.endKeyboardReservation(holdMs,std::move(settled)); }

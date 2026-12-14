@@ -337,13 +337,17 @@ class InputWaitProbe {
     std::vector<unsigned char> buffer;
     std::array<DWORD,2> threads{};
     std::array<ULONG,2> switches{};
+    bool unscheduled=false;
 public:
     InputWaitProbe(DWORD first, DWORD second) : buffer(1u<<20), threads{first,second==first?0:second} {}
+    // True when no watched thread ran between the last two samples.
+    bool still() const noexcept { return unscheduled; }
     // idle: every thread waits for messages. quiet: blocked in another wait and
     // not scheduled since the previous sample. Sleeping threads are busy.
     InputWait sample() {
         using Query = LONG (NTAPI*)(ULONG,PVOID,ULONG,PULONG);
         static const auto query=reinterpret_cast<Query>(reinterpret_cast<void*>(GetProcAddress(GetModuleHandleW(L"ntdll.dll"),"NtQuerySystemInformation")));
+        unscheduled=false;
         if (!query) return InputWait::unknown;
         for (unsigned attempt=0;;++attempt) {
             ULONG needed=0; const LONG status=query(5,buffer.data(),static_cast<ULONG>(buffer.size()),&needed);
@@ -353,7 +357,7 @@ public:
         }
         struct Thread { LARGE_INTEGER times[3]; ULONG waitTime; void* start; HANDLE process,id; LONG priority,base; ULONG switches,state,reason; };
         static_assert(sizeof(Thread)==80,"SYSTEM_THREAD_INFORMATION layout");
-        std::array<bool,2> found{}; bool idle=true, still=true, busy=false;
+        std::array<bool,2> found{}; bool idle=true, same=true, busy=false;
         for (size_t offset=0;;) {
             const auto* process=buffer.data()+offset;
             const ULONG next=*reinterpret_cast<const ULONG*>(process), count=*reinterpret_cast<const ULONG*>(process+4);
@@ -365,14 +369,15 @@ public:
                 if (list[i].state!=5) { idle=false; busy=true; }
                 else if (reason!=6 && reason!=13) { idle=false; if (reason!=15 && reason!=37) busy=true; }
                 else if (reason==6) idle=false;
-                if (switches[n]!=list[i].switches) still=false;
+                if (switches[n]!=list[i].switches) same=false;
                 switches[n]=list[i].switches;
             }
             if (!next) break;
             offset+=next;
         }
         for (size_t n=0;n<threads.size();++n) if (threads[n] && !found[n]) return InputWait::unknown;
-        return idle?InputWait::idle:busy||!still?InputWait::busy:InputWait::quiet;
+        unscheduled=same;
+        return idle?InputWait::idle:busy||!same?InputWait::busy:InputWait::quiet;
     }
 };
 } // namespace mp
