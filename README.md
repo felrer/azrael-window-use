@@ -2,7 +2,7 @@
 
 <h1 align="center">Azrael Window Use</h1>
 
-<p align="center"><b>Not Skydive. But it runs on Windows.</b><br>Let AI agents use your apps while you keep your own cursor.</p>
+<p align="center"><b>Not Skydive. But it runs on Windows.</b><br>Please star it ⭐ I am begging you. It is my only parachute. 🪂<br>Let AI agents use your apps while you keep your own cursor.</p>
 
 <p align="center"><b>English</b> · <a href="README.ko.md">한국어</a></p>
 
