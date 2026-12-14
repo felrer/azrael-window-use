@@ -33,19 +33,15 @@ In **Settings → Screen (`화면`) → Work area grid (`작업 영역 격자`)*
 
 The grid applies to the primary monitor only. Full-desktop input, which needs separate approval, is not limited to work cells.
 
-> [!NOTE]
-> Screen splitting was added after release 0.2.1. Until the next release, you need to [build from source](#development) to use it.
-
 ## Stays out of your way
 
 | Feature | What it does |
 | --- | --- |
 | **Separate cursors** | Each agent uses its own colored, numbered cursor. Yours does not move. |
-| **Your typing comes first** | If you are typing, input waits up to 3 seconds for a pause. If you keep typing, nothing is sent.¹ |
-| **Focus comes back** | When input finishes, you return to the window you were using, and keys you pressed meanwhile are delivered.² |
+| **Your typing comes first** | If you are typing, input waits up to 3 seconds for a pause. If you keep typing, nothing is sent. |
+| **Focus comes back** | When input finishes, you return to the window you were using, and keys you pressed meanwhile are delivered.¹ |
 
-¹ Added after release 0.2.1.<br>
-² If your original input position cannot be confirmed, those keys are dropped so they do not land somewhere else.
+¹ If your original input position cannot be confirmed, those keys are dropped so they do not land somewhere else.
 
 ## Permissions
 
