@@ -95,17 +95,18 @@ Settings and Stop apply to every connection, while approvals and cursors are sep
 
 ## Supported platforms
 
-The release is for **Windows x64** and requires WebView2. macOS and Linux are available as source only and have not yet been verified on a real desktop.
+The release is for **Windows x64** and requires WebView2. macOS and Linux are available as source only. Linux has been checked on Ubuntu 24.04 virtual displays (X11 and GNOME Wayland); macOS has not yet been verified on a real desktop.
 
 | Feature | Windows | macOS | Linux X11 | Linux Wayland |
 | --- | :---: | :---: | :---: | :---: |
-| Accessibility-based viewing and control | ✅ | 🧪 | 🧪 | 🧪 |
-| Window capture | ✅ | 🧪 | 🧪 | — |
+| Accessibility-based viewing and control | ✅ | 🧪 | ✅ | ✅ |
+| Window capture | ✅ | 🧪 | ✅¹ | — |
 | Coordinate input | ✅ | — | — | — |
 | Screen splitting | ✅ | — | — | — |
 | Full-desktop capture and control | ✅ | — | — | — |
 
-✅ Supported · 🧪 Implemented, not verified on a real desktop · — Not available ([details](docs/platforms.md))
+✅ Supported · 🧪 Implemented, not verified on a real desktop · — Not available ([details](docs/platforms.md))<br>
+¹ Needs a running compositor, which most desktop environments enable by default.
 
 ## Good to know
 

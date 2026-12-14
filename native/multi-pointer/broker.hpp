@@ -258,25 +258,32 @@ class Broker {
     json inputDrain;
     // Hook receipts acknowledge insertion, not application dispatch. Before
     // focus leaves the target, wait (bounded) until the system has posted our
-    // input to the target thread, its input queue is empty, it has completed a
-    // message round trip, and a Chromium-family window had time to forward
-    // keys to its renderer. Physical keys stay buffered while this runs.
+    // input, the target answers a message and its root and focused threads are
+    // waiting for messages again, which means no input is left, and a
+    // Chromium-family window had time to forward keys to its renderer.
+    // Physical keys stay buffered while this runs.
     bool drainTargetInput() {
         const auto started=GetTickCount64(), deadline=started+500;
         auto remaining=[&]{ const auto now=GetTickCount64(); return now<deadline ? deadline-now : 0ull; };
         std::this_thread::sleep_for(std::chrono::milliseconds(20));
         const HWND root=GetAncestor(GetForegroundWindow(),GA_ROOT);
         bool queueEmpty=true, roundTrip=true; bool chromium=false;
-        if (root) {
-            const DWORD self=GetCurrentThreadId(), thread=GetWindowThreadProcessId(root,nullptr);
-            if (thread && thread!=self && AttachThreadInput(self,thread,TRUE)) {
-                // Attached threads share one input queue.
-                while ((queueEmpty=HIWORD(GetQueueStatus(QS_KEY|QS_MOUSEBUTTON))==0)==false && remaining()) Sleep(5);
-                AttachThreadInput(self,thread,FALSE);
-            }
-            for (int pass=0; pass<2 && roundTrip; ++pass) {
-                DWORD_PTR ignored=0;
-                roundTrip=remaining() && SendMessageTimeoutW(root,WM_NULL,0,0,SMTO_ABORTIFHUNG,static_cast<UINT>(remaining()),&ignored)!=0;
+        const DWORD self=GetCurrentThreadId(), thread=root?GetWindowThreadProcessId(root,nullptr):0;
+        if (thread && thread!=self) {
+            DWORD_PTR ignored=0;
+            roundTrip=SendMessageTimeoutW(root,WM_NULL,0,0,SMTO_ABORTIFHUNG,static_cast<UINT>(std::max<uint64_t>(1,remaining())),&ignored)!=0;
+            GUITHREADINFO info{sizeof(info)};
+            const DWORD focused=GetGUIThreadInfo(thread,&info) && info.hwndFocus?GetWindowThreadProcessId(info.hwndFocus,nullptr):0;
+            InputWaitProbe probe(thread,focused);
+            unsigned idle=0; uint64_t quietSince=0; queueEmpty=false;
+            while (roundTrip && !queueEmpty && remaining()) {
+                const InputWait state=probe.sample();
+                idle=state==InputWait::idle?idle+1:0;
+                if (state!=InputWait::idle && state!=InputWait::quiet) quietSince=0;
+                else if (!quietSince) quietSince=GetTickCount64();
+                // Some frameworks never use a message wait; accept a long block.
+                queueEmpty=idle>=2 || (quietSince && GetTickCount64()-quietSince>=120);
+                if (!queueEmpty) Sleep(4);
             }
             wchar_t name[64]{}; GetClassNameW(root,name,64);
             chromium=std::wstring_view(name).rfind(L"Chrome_WidgetWin",0)==0;

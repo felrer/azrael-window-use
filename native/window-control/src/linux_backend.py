@@ -184,19 +184,37 @@ class X11:
             raise Failure('stale-target','Cannot determine selected window geometry')
         return (x.value,y.value,window['widthPx'],window['heightPx'])
 
+    def toplevel(self, xid):
+        """Return the root child containing xid and xid's offset in its pixmap."""
+        top = xid
+        for _ in range(32):
+            root, parent, items, count = C.c_ulong(), C.c_ulong(), C.POINTER(C.c_ulong)(), C.c_uint()
+            if not self.lib.XQueryTree(self.d, top, C.byref(root), C.byref(parent), C.byref(items), C.byref(count)):
+                raise Failure('stale-target', 'Cannot determine selected window ancestry')
+            if items: self.lib.XFree(items)
+            if not parent.value or parent.value == root.value: break
+            top = parent.value
+        if top == xid: return xid, 0, 0
+        x, y, child = C.c_int(), C.c_int(), C.c_ulong()
+        if not self.lib.XTranslateCoordinates(self.d, xid, top, 0, 0, C.byref(x), C.byref(y), C.byref(child)):
+            raise Failure('stale-target', 'Cannot determine selected window geometry')
+        return top, x.value, y.value
+
     def capture(self, window):
         xid = int(window['hwnd'], 16)
         w, h = window['widthPx'], window['heightPx']
         if w <= 0 or h <= 0 or w*h > 16_000_000:
             raise Failure('capture-size', 'Selected window exceeds capture bounds')
-        pixmap = self.composite.XCompositeNameWindowPixmap(self.d, xid)
+        # A compositor redirects the children of the root, which under a window
+        # manager is the frame around the client, so read the client's area of it.
+        top, left, upper = self.toplevel(xid)
+        pixmap = self.composite.XCompositeNameWindowPixmap(self.d, top)
         self.lib.XSync(self.d, 0)
-        # Unredirected Xvfb windows can be captured directly only when unobscured.
-        # Production compositors supply an independent selected-window pixmap.
+        # Without a compositor there is no pixmap free of overlapping windows.
         if self.errors or not pixmap:
             self.errors.clear()
             raise Failure('capture-unsupported', 'XComposite redirected window capture unavailable')
-        image = self.lib.XGetImage(self.d, pixmap, 0, 0, w, h, C.c_ulong(-1).value, 2)
+        image = self.lib.XGetImage(self.d, pixmap, left, upper, w, h, C.c_ulong(-1).value, 2)
         try:
             if not image: raise Failure('capture-format', 'Selected pixmap cannot be read')
             img = image.contents

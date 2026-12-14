@@ -52,3 +52,5 @@ The read adjustment preserves bounded field retrieval and prevents a future host
 - A session without input for five minutes closes its broker, which removes its cursor and frees its Agent number. The next input starts a new broker, possibly with another number; an explicit collaboration opt-out is kept.
 
 - The user cursor replacement follows the shape Windows shows, in twelve approved shapes generated from `src/assets/user-cursor-shapes.cjs`. Agent cursors keep their arrow.
+
+- The drain above never saw pending keys: `GetQueueStatus` reports the calling thread only, and sent messages overtake queued input. The last characters typed could land in the user's window. The drain now reads the scheduler wait state of the target's root and focused threads, and activation no longer joins the input queues of the old and new foreground windows at the same time. `scripts/verify-input-drain.cjs` checks it on the desktop with two owned windows.

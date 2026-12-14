@@ -57,12 +57,15 @@ final class Backend {
     var roots: [String: AXUIElement] = [:]
     func guiSession() -> Bool {
         guard let session = CGSessionCopyCurrentDictionary() as? Object,
-              let uid = session["kCGSessionUserIDKey"] as? UInt32 else { return false }
-        return uid == getuid() && session["kCGSessionOnConsoleKey"] as? Bool == true
+              let uid = session["kCGSSessionUserIDKey"] as? UInt32 else { return false }
+        return uid == getuid() && session["kCGSSessionOnConsoleKey"] as? Bool == true
             && session["kCGSessionLoginDoneKey"] as? Bool == true
     }
     func requireGUI() throws {
         guard guiSession() else { throw Failure("permission_denied", "A same-user logged-in console session is required") }
+        // macOS withholds window contents from Accessibility while the screen is locked.
+        let session = CGSessionCopyCurrentDictionary() as? Object
+        guard session?["CGSSessionScreenIsLocked"] as? Bool != true else { throw Failure("permission_denied", "The screen is locked; unlock it and try again") }
     }
     func requireAX() throws {
         try requireGUI()
@@ -86,6 +89,26 @@ final class Backend {
             return Window(descriptor: d, number: number, rect: rect)
         }
     }
+    // Without Screen Recording, Core Graphics hides the titles of other apps.
+    // Accessibility supplies them when the geometry names exactly one window.
+    func titled(_ windows: [Window]) -> [Window] {
+        guard !CGPreflightScreenCaptureAccess(), AXIsProcessTrusted() else { return windows }
+        var known: [Int: [(CGRect, String)]] = [:]
+        let deadline = Date().addingTimeInterval(1.5)
+        return windows.map { w in
+            guard w.descriptor["title"] as? String == "", let pid = w.descriptor["pid"] as? Int else { return w }
+            if known[pid] == nil {
+                guard Date() < deadline else { return w }
+                let app = AXUIElementCreateApplication(pid_t(pid))
+                AXUIElementSetMessagingTimeout(app, 0.25)
+                known[pid] = (attribute(app, kAXWindowsAttribute) as? [AXUIElement] ?? []).compactMap { e in axRect(e).map { ($0, string(e, kAXTitleAttribute)) } }
+            }
+            let matches = known[pid]!.filter { equalRect($0.0, w.rect) }
+            guard matches.count == 1 else { return w }
+            var descriptor = w.descriptor; descriptor["title"] = matches[0].1
+            return Window(descriptor: descriptor, number: w.number, rect: w.rect)
+        }
+    }
     func verify(_ p: Object) throws -> Window {
         guard let d = p["window"] as? Object, let hwnd = d["hwnd"] as? String else { throw Failure("invalid-params", "Window descriptor required") }
         try requireGUI()
@@ -93,7 +116,7 @@ final class Backend {
         for key in ["hwnd", "pid", "processCreated", "executable"] {
             guard let a = d[key], let b = w.descriptor[key], String(describing: a) == String(describing: b) else { throw Failure("stale-target", "Window process identity changed") }
         }
-        return w
+        return titled([w])[0]
     }
     func root(_ w: Window) throws -> AXUIElement {
         try requireAX()
@@ -300,7 +323,7 @@ final class Backend {
     }
     func call(_ method: String, _ p: Object) async throws -> Object {
         if method == "shutdown" { return ["shutdown": true] }
-        if method == "listWindows" { try requireGUI(); return ["windows": windows().map { $0.descriptor }] }
+        if method == "listWindows" { try requireGUI(); return ["windows": titled(windows()).map { $0.descriptor }] }
         if method == "capabilities" { return ["platform": "darwin", "guiSessionAvailable": guiSession(), "accessibilityTrusted": AXIsProcessTrusted(), "screenCaptureAllowed": CGPreflightScreenCaptureAccess(), "coordinateInput": false, "actionVisualization": true, "desktopCapture": false, "selectedWindowCapture": ProcessInfo.processInfo.operatingSystemVersion.majorVersion >= 14] }
         if ["windowAtPoint", "captureDesktop"].contains(method) { throw Failure("unsupported-action", "Coordinate input and desktop capture are not implemented on macOS") }
         if ["overlayShow", "overlayHide", "approvalNotificationShow", "approvalNotificationHide"].contains(method) { throw Failure("unsupported-action", "Native overlay is not implemented on macOS") }

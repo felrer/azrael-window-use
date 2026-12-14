@@ -11,8 +11,8 @@ One shared service owns settings, Stop, approvals and cosmetic Agent cursors. Co
 | Feature | Windows | macOS | Linux X11 | Linux Wayland |
 | --- | --- | --- | --- | --- |
 | Native API | UIA | AXUIElement | AT-SPI/X11 | AT-SPI |
-| Semantic inspect/actions | Implemented | Implemented; GUI acceptance pending | Implemented; live acceptance pending | Implemented; live acceptance pending |
-| Selected-window capture | Implemented | ScreenCaptureKit, macOS 14+ | XComposite | Not available in this backend |
+| Semantic inspect/actions | Implemented | Implemented; GUI acceptance pending | Verified on a virtual display | Verified on a virtual display |
+| Selected-window capture | Implemented | ScreenCaptureKit, macOS 14+ | XComposite, compositor required | Not available in this backend |
 | Independent coordinate input | Current virtualized engine | Not available | Not available | Not available |
 | Desktop capture/control | Current protected engine | Not available | Not available | Not available |
 | Cosmetic semantic-action cursor | Current native cursor | Tauri overlay; GUI acceptance pending | Tauri overlay on unscaled displays; live acceptance pending | Not available |
@@ -21,7 +21,7 @@ Multiple cosmetic cursors do not imply independent native input pointers. macOS 
 
 ## macOS
 
-Intended targets: macOS 14+ on arm64 or x64. Actual 0.2.0 build/protocol verification: macOS 26.7.2 arm64 over the saved `laio-dev-mac` SSH route. Intel and GUI actions remain unverified. Accessibility and Screen Recording are separate macOS permissions. A same-user logged-in GUI session is required for desktop operations; SSH access alone does not supply it. The backend checks session and permission state without prompting during model requests.
+Intended targets: macOS 14+ on arm64 or x64. Actual 0.2.0 build/protocol verification: macOS 26.7.2 arm64 over the saved `laio-dev-mac` SSH route. Intel and GUI actions remain unverified. Accessibility and Screen Recording are separate macOS permissions. A same-user logged-in GUI session is required for desktop operations; SSH access alone does not supply it. The backend checks session and permission state without prompting during model requests. Accessibility returns no window contents while the screen is locked, so a locked screen is refused with its own message. Window titles come from Accessibility when Screen Recording is not granted. Builds before 0.2.32 looked up misspelled session keys and refused every desktop operation.
 
 ```sh
 npm ci
@@ -46,6 +46,8 @@ node scripts/build-linux.cjs
 The Tauri host additionally needs Rust, WebKitGTK 4.1 and GTK 3/AppIndicator development dependencies; the Ubuntu build also uses `librsvg2-dev`. Prepare resources and compile/package through the [Tauri host procedure](tauri-host.md). Runtime machines need the platform WebKitGTK dependencies, even though Node and the native backend are bundled.
 
 Wayland is detected even when Xwayland supplies `DISPLAY`. It uses retained AT-SPI frame handles and semantic actions, with explicit refusal of capture, window resize/restore and coordinate input. Portal/libei coordinate input and ScreenCast capture are future backend work. The 0.2.0 Linux x64 build was verified on Ubuntu 24.04 WSL using task-local extracted development/runtime libraries and Node 24.19/Rust 1.98. Rust tests passed 4/4, JavaScript 74 passed/2 skipped, and actual packaged MCP passed 5/5. No real desktop interaction was verified. The ELF has no build-prefix RPATH/RUNPATH; runtime machines still need WebKitGTK/GTK system dependencies. These checks do not establish Linux GUI acceptance.
+
+On 2026-12-14 the source was exercised on Ubuntu 24.04 (WSL) against a GTK 3 fixture and two ordinary applications. On X11 (Xvfb, Xfwm4 with its compositor) the packaged app completed the approval window, text entry, button press, window capture and reconnection; the native backend also toggled a check box, resized the window, refused a stale observation and withheld the password field. On Wayland (headless GNOME Shell) the same passed except capture and resize, which are refused there. Capture reads the frame window that the window manager places around the client, because that is what a compositor redirects; without a compositor it is refused. Physical Linux desktops, KDE, scaled displays and the visual Agent cursor remain unverified.
 
 ## Launch and packaging
 

@@ -32,7 +32,12 @@ class PermissionService extends EventEmitter {
       catch (error) { this.stopped = error.code !== 'ENOENT'; }
     }
     this.watcher = () => this.synchronize();
-    if (!sharedPolicy) fs.watchFile(this.file, { persistent: false, interval: 300 }, this.watcher);
+    if (!sharedPolicy) {
+      fs.watchFile(this.file, { persistent: false, interval: 300 }, this.watcher);
+      // The watch takes its baseline asynchronously; read once more so a change
+      // made before that baseline is not missed.
+      this.baseline = setTimeout(this.watcher, 300); this.baseline.unref();
+    }
   }
   fork() { return new PermissionService({ directory:this.directory, selfExecutables:[...this.selfApps], approvalTimeoutMs:this.approvalTimeoutMs, now:this.now, sharedPolicy:this }); }
   synchronize() {
@@ -165,6 +170,6 @@ class PermissionService extends EventEmitter {
     return { enabled: this.state.enabled, mode: this.state.mode, protectedApps: this.protectedExecutables().map(app), allowedApps: this.state.allowedApps.map(app) };
   }
   approvals() { return [...this.pending.values()].map(({ id,permission,app,expiresAt }) => ({ id,permission,app,expiresAt })); }
-  dispose() { if(this.sharedPolicy)this.sharedPolicy.off('invalidate',this.sharedInvalidation); else fs.unwatchFile(this.file, this.watcher); this.invalidate('disconnected'); this.removeAllListeners(); }
+  dispose() { if(this.sharedPolicy)this.sharedPolicy.off('invalidate',this.sharedInvalidation); else (clearTimeout(this.baseline), fs.unwatchFile(this.file, this.watcher)); this.invalidate('disconnected'); this.removeAllListeners(); }
 }
 module.exports = { PermissionService, fail };

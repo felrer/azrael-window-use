@@ -40,7 +40,8 @@ function createPlatformBackend(directory,{spawnChild=spawn,timeoutMs=30000}={}) 
     if(closed||retiring)throw fail('connection_error','Native runtime is closed or awaiting process exit');
     if(child)return child;
     const checked=verifyPlatformRuntime(directory);if(checked.manifestSha256!==declaration.manifestSha256)throw fail('connection_error','Native runtime changed');
-    child=spawnChild(process.platform==='linux'?'/usr/bin/python3':checked.executable,process.platform==='linux'?[checked.executable]:[],{stdio:['pipe','pipe','pipe'],windowsHide:true});
+    // -B: Python's bytecode cache would fail the next integrity check of this directory.
+    child=spawnChild(process.platform==='linux'?'/usr/bin/python3':checked.executable,process.platform==='linux'?['-B',checked.executable]:[],{stdio:['pipe','pipe','pipe'],windowsHide:true});
     const current=child,decoder=new StringDecoder('utf8');let buffer='';
     current.stdout.on('data',chunk=>{buffer+=decoder.write(chunk);if(Buffer.byteLength(buffer)>32*1024*1024){rejectAll(fail('connection_error','Native response exceeded limit'));retiring=current;current.kill();return;}let end;while((end=buffer.indexOf('\n'))>=0){const line=buffer.slice(0,end);buffer=buffer.slice(end+1);let response;try{response=JSON.parse(line);}catch{rejectAll(fail('connection_error','Invalid native response'));retiring=current;current.kill();return;}const p=pending.get(response.id);if(!p)continue;clearTimeout(p.timer);pending.delete(response.id);if(response.error)p.reject(nativeFailure(response.error,p.method));else if(p.method==='listWindows'){if(!Array.isArray(response.result?.windows))p.reject(fail('connection_error','Invalid native window list'));else p.resolve(response.result.windows);}else p.resolve(response.result);}});
     current.stderr.on('data',()=>{});

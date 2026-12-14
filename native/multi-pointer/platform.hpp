@@ -304,25 +304,75 @@ struct Target {
 // never replace a live identity; UI event observers retain stable addresses.
 struct TargetSet : std::vector<Target> { bool desktop = false; };
 // A background broker has no foreground entitlement, so a plain
-// SetForegroundWindow is refused. Join the current foreground and target input
-// queues, raise the root through the top of the Z-order and activate it, then
-// always detach. No application input is sent. Callers verify the result.
+// SetForegroundWindow is refused. Joining the current foreground input queue
+// grants it. The new root's thread is joined separately and only after the
+// first queue is released: keys still waiting in a joined queue follow the new
+// focus, so joining both would type them into the other application. No
+// application input is sent. Callers verify the result.
 inline bool forceForegroundWindow(HWND hwnd, HWND focus = nullptr) {
     const DWORD self = GetCurrentThreadId();
     const HWND foreground = GetForegroundWindow();
     const DWORD foregroundThread = foreground ? GetWindowThreadProcessId(foreground, nullptr) : 0;
     const DWORD targetThread = GetWindowThreadProcessId(hwnd, nullptr);
     const bool attachForeground = foregroundThread && foregroundThread != self && AttachThreadInput(self, foregroundThread, TRUE) != FALSE;
-    const bool attachTarget = targetThread && targetThread != self && targetThread != foregroundThread && AttachThreadInput(self, targetThread, TRUE) != FALSE;
     constexpr UINT flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER;
     SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0, flags);
     SetWindowPos(hwnd, HWND_NOTOPMOST, 0, 0, 0, 0, flags);
     BringWindowToTop(hwnd);
     const bool activated = SetForegroundWindow(hwnd) != FALSE;
-    SetActiveWindow(hwnd);
-    if (focus) SetFocus(focus);
-    if (attachTarget) AttachThreadInput(self, targetThread, FALSE);
     if (attachForeground) AttachThreadInput(self, foregroundThread, FALSE);
+    if (focus && activated) {
+        const bool attachTarget = targetThread && targetThread != self && AttachThreadInput(self, targetThread, TRUE) != FALSE;
+        SetFocus(focus);
+        if (attachTarget) AttachThreadInput(self, targetThread, FALSE);
+    }
     return activated;
 }
+// Windows has no public receipt for input another thread has consumed:
+// GetQueueStatus reports only the caller's own wake bits, and sent messages
+// overtake queued input. A GUI thread blocked waiting for messages, however,
+// has none left, so read the scheduler's wait state of the target threads.
+enum class InputWait { unknown, busy, quiet, idle };
+class InputWaitProbe {
+    std::vector<unsigned char> buffer;
+    std::array<DWORD,2> threads{};
+    std::array<ULONG,2> switches{};
+public:
+    InputWaitProbe(DWORD first, DWORD second) : buffer(1u<<20), threads{first,second==first?0:second} {}
+    // idle: every thread waits for messages. quiet: blocked in another wait and
+    // not scheduled since the previous sample. Sleeping threads are busy.
+    InputWait sample() {
+        using Query = LONG (NTAPI*)(ULONG,PVOID,ULONG,PULONG);
+        static const auto query=reinterpret_cast<Query>(reinterpret_cast<void*>(GetProcAddress(GetModuleHandleW(L"ntdll.dll"),"NtQuerySystemInformation")));
+        if (!query) return InputWait::unknown;
+        for (unsigned attempt=0;;++attempt) {
+            ULONG needed=0; const LONG status=query(5,buffer.data(),static_cast<ULONG>(buffer.size()),&needed);
+            if (status>=0) break;
+            if (status!=static_cast<LONG>(0xC0000004) || attempt==3 || buffer.size()>(64u<<20)) return InputWait::unknown;
+            buffer.resize(std::max<size_t>(buffer.size()*2,needed+65536u));
+        }
+        struct Thread { LARGE_INTEGER times[3]; ULONG waitTime; void* start; HANDLE process,id; LONG priority,base; ULONG switches,state,reason; };
+        static_assert(sizeof(Thread)==80,"SYSTEM_THREAD_INFORMATION layout");
+        std::array<bool,2> found{}; bool idle=true, still=true, busy=false;
+        for (size_t offset=0;;) {
+            const auto* process=buffer.data()+offset;
+            const ULONG next=*reinterpret_cast<const ULONG*>(process), count=*reinterpret_cast<const ULONG*>(process+4);
+            const auto* list=reinterpret_cast<const Thread*>(process+256);
+            for (ULONG i=0;i<count;++i) for (size_t n=0;n<threads.size();++n) {
+                if (!threads[n] || reinterpret_cast<uintptr_t>(list[i].id)!=threads[n]) continue;
+                found[n]=true;
+                const ULONG reason=list[i].reason;
+                if (list[i].state!=5) { idle=false; busy=true; }
+                else if (reason!=6 && reason!=13) { idle=false; if (reason!=15 && reason!=37) busy=true; }
+                else if (reason==6) idle=false;
+                if (switches[n]!=list[i].switches) still=false;
+                switches[n]=list[i].switches;
+            }
+            if (!next) break;
+            offset+=next;
+        }
+        for (size_t n=0;n<threads.size();++n) if (threads[n] && !found[n]) return InputWait::unknown;
+        return idle?InputWait::idle:busy||!still?InputWait::busy:InputWait::quiet;
+    }
+};
 } // namespace mp
