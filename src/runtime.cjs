@@ -119,7 +119,10 @@ function createRuntime({ runtimeDirectory, directory, permissions, log, backend:
     onUserStop: (_thread,value) => { permissions.stop();emit?.({type:'userStop',value}); },
     onOverlayError: error => log?.('warn', 'native', 'overlay_failed', { code: error.code })
   });
-  const invalidate = reason => { externalDesktopGranted=false;visualizer?.release(thread);owner.invalidateObservation(thread); if (reason === 'user_stopped') owner.stop(thread); if (reason === 'user_resumed') owner.clear(thread); };
+  const releaseCapture = () => {
+    backend.releaseCapture?.().catch(error => log?.('warn','capture','release_failed',{code:error.code}));
+  };
+  const invalidate = reason => { externalDesktopGranted=false;visualizer?.release(thread);owner.invalidateObservation(thread);releaseCapture(); if (reason === 'user_stopped') owner.stop(thread); if (reason === 'user_resumed') owner.clear(thread); };
   permissions.on('invalidate', invalidate);
   const notificationSubscription=backend.onApprovalNotificationActivated?.(event=>emit?.({type:'approvalNotificationActivated',requestId:event.requestId}));
   return {
@@ -139,9 +142,9 @@ function createRuntime({ runtimeDirectory, directory, permissions, log, backend:
           case 'owner.getMacros':return owner.getMacros();
           case 'owner.deleteMacro':return owner.deleteMacro(args.id);
           case 'owner.saveMacro':return owner.saveMacro(args.macro);
-          case 'owner.clear':return owner.clear(thread);
-          case 'owner.stop':return owner.stop(thread);
-          case 'owner.invalidateObservation':return owner.invalidateObservation(thread);
+          case 'owner.clear':releaseCapture();return owner.clear(thread);
+          case 'owner.stop':releaseCapture();return owner.stop(thread);
+          case 'owner.invalidateObservation':releaseCapture();return owner.invalidateObservation(thread);
           case 'owner.showApprovalNotification':return backend.showApprovalNotification(args);
           case 'owner.hideApprovalNotification':return backend.hideApprovalNotification(args);
           default:throw fail('unsupported_action','지원하지 않는 내부 작업입니다.');

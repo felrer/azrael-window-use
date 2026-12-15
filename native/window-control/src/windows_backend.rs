@@ -30,6 +30,7 @@ pub struct Backend {
     observation: Option<Observation>,
     sequence: u64,
     last_frames: HashMap<String, i64>,
+    capture: capture::Engine,
     watcher: lifetime::Watcher,
     _apartment: Apartment,
 }
@@ -72,12 +73,23 @@ impl Backend {
                 observation: None,
                 sequence: 0,
                 last_frames: HashMap::new(),
+                capture: capture::Engine::default(),
                 watcher,
                 _apartment: apartment,
             })
         }
     }
     pub fn call(&mut self, method: &str, params: Value) -> Result<Value> {
+        let result = self.execute(method, params);
+        if result.is_err() {
+            self.capture.release();
+        }
+        result
+    }
+    pub fn release_capture(&mut self) {
+        self.capture.release();
+    }
+    fn execute(&mut self, method: &str, params: Value) -> Result<Value> {
         let selected: Option<Window> = params
             .get("window")
             .cloned()
@@ -169,7 +181,7 @@ impl Backend {
             );
             let previous = self.last_frames.get(&identity).copied().unwrap_or(0);
             let geometry = capture_geometry(hwnd, current.dpi)?;
-            let frame = capture::capture(hwnd, previous)?;
+            let frame = self.capture.capture(&current, previous)?;
             let after_capture = verify(requested)?;
             ensure_capture_geometry(&current, &after_capture)?;
             if geometry != capture_geometry(hwnd, after_capture.dpi)? {

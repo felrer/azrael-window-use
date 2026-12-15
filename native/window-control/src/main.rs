@@ -10,7 +10,7 @@ use std::io;
 fn validate_dispatch(request: &Request) -> Result<()> {
     protocol::validate_request(request)?;
     match request.method.as_str() {
-        "listWindows" | "shutdown" => {
+        "listWindows" | "shutdown" | "releaseCapture" => {
             if request.params != Value::Null && request.params != json!({}) {
                 return Err(Error::new(
                     "invalid-params",
@@ -51,6 +51,12 @@ fn dispatch(
     validate_dispatch(&request)?;
     if request.method == "shutdown" {
         return Ok(json!({ "shutdown": true }));
+    }
+    if request.method == "releaseCapture" {
+        if let Some(active) = backend.as_mut() {
+            active.release_capture();
+        }
+        return Ok(json!({ "released": true }));
     }
     if request.method == "approvalNotificationHide" {
         return match notifications.as_ref() {
@@ -101,6 +107,7 @@ mod dispatch_tests {
         for method in [
             "listWindows",
             "observe",
+            "releaseCapture",
             "captureDesktop",
             "windowAtPoint",
             "actionPoint",
@@ -142,6 +149,7 @@ mod dispatch_tests {
                 "overlayHide",
                 json!({"targetId":"12345678-1234-1234-1234-123456789abc","generation":0}),
             ),
+            ("releaseCapture", json!({})),
             ("shutdown", json!({})),
         ] {
             let request = Request {

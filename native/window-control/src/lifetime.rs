@@ -88,6 +88,9 @@ impl Watcher {
             }
             let _ = ready_tx.send(true);
             'running: loop {
+                // Wake immediately for each status/observe barrier, but keep
+                // pumping destruction events even when there are no requests.
+                let command = receiver.recv_timeout(Duration::from_millis(5));
                 let mut message = MSG::default();
                 // Pump only this helper thread's message queue; this is never target window input.
                 while PeekMessageW(&mut message, None, 0, 0, PM_REMOVE).as_bool() {
@@ -95,16 +98,13 @@ impl Watcher {
                         break 'running;
                     }
                 }
-                loop {
-                    match receiver.try_recv() {
-                        Ok(Command::Barrier(done)) => {
-                            let _ = done.send(());
-                        }
-                        Ok(Command::Stop) | Err(mpsc::TryRecvError::Disconnected) => break 'running,
-                        Err(mpsc::TryRecvError::Empty) => break,
+                match command {
+                    Ok(Command::Barrier(done)) => {
+                        let _ = done.send(());
                     }
+                    Ok(Command::Stop) | Err(mpsc::RecvTimeoutError::Disconnected) => break,
+                    Err(mpsc::RecvTimeoutError::Timeout) => (),
                 }
-                thread::sleep(Duration::from_millis(5));
             }
             let _ = UnhookWinEvent(hook);
         });

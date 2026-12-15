@@ -5,7 +5,7 @@ const path = require('node:path');
 const { StringDecoder } = require('node:string_decoder');
 const { verifyRuntime } = require('./window-control-runtime.cjs');
 const { windowError } = require('./window-control-errors.cjs');
-const METHODS = new Set(['windowAtPoint', 'actionPoint', 'captureDesktop', 'listWindows', 'status', 'observe', 'inspect', 'restore', 'resize', 'place', 'act', 'overlayShow', 'overlayHide', 'approvalNotificationShow', 'approvalNotificationHide']);
+const METHODS = new Set(['windowAtPoint', 'actionPoint', 'captureDesktop', 'listWindows', 'status', 'observe', 'releaseCapture', 'inspect', 'restore', 'resize', 'place', 'act', 'overlayShow', 'overlayHide', 'approvalNotificationShow', 'approvalNotificationHide']);
 const MUTATIONS = new Set(['act', 'resize', 'restore', 'place']);
 function nativeError(payload, method, uncorrelated = false, request = {}) {
   const nativeCode = typeof payload?.code === 'string' && /^[a-z][a-z0-9-]{0,127}$/.test(payload.code) ? payload.code : undefined;
@@ -182,6 +182,10 @@ function createBackend(runtime, { spawnChild = spawn, verify = verifyRuntime, ti
   }
   return {
     request, dispose,
+    // Revocation must not launch a helper just to release its capture session.
+    async releaseCapture() {
+      if (child && !disposed) await request('releaseCapture', {});
+    },
     showOverlay: params => request('overlayShow', params),
     hideOverlay: params => request('overlayHide', params),
     showApprovalNotification: params => request('approvalNotificationShow', params),

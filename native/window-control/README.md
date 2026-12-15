@@ -45,7 +45,15 @@ validate PNG/frame dimensions separately from descriptor outer-window dimensions
 Observation checks outer dimensions, DPI and minimized state again after capture and rejects changes;
 it returns the post-capture descriptor without cropping or fabricating frame geometry. The host should
 track receipt time separately. Captures use only WGC CreateForWindow, including when the window is behind
-another window. A fresh session and monotonic timestamp barrier reject buffered/unchanged timestamps.
+another window. One lazy MTA worker owns the D3D11 device, selected HWND stream and staging texture.
+The stream is reusable only for the same window identity, dimensions and DPI. FrameArrived wakes
+the reader; the two-buffer pool is not an observation cache. A frame must be strictly newer than
+both the request's monotonic barrier and the last accepted timestamp. A quiet stream starts a new
+session on the same item; a recently active one gets up to 25 ms to deliver before that restart.
+Both paths share the frame deadline. There is no background readback or encoding.
+After two idle seconds the worker releases the stream and staging texture; after 30 it releases the
+device. Capture failure discards the worker. The host-only, parameterless `releaseCapture` drops
+the worker on invalidation or Stop without initializing a backend. Shutdown releases all resources.
 There is no desktop/monitor capture, cropping, PrintWindow or foreground activation fallback.
 Cursor capture is disabled on the session; the actual user cursor is never hidden or configured.
 Explicit nonzero capture affinity rejects protected HWNDs. The query is documented to succeed only

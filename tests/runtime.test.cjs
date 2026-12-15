@@ -18,9 +18,11 @@ test('runtime routes protected observation and desktop capture through actual pe
   const permissions = new PermissionService({ directory, selfExecutables: [self] });
   const requests = [];
   let duringCapture = () => {};
+  let captureActive = false;
   const window = (executable, hwnd, title) => ({ executable, hwnd, title, pid: 100 + Number(hwnd), processCreated: 'abc', minimized: false, widthPx: 440, heightPx: 640, dpi: 96 });
   const image = { redacted: true, originX: 0, originY: 0, maskedWindowCount: 2, widthPx: 100, heightPx: 100, image: { mimeType: 'image/png', data: 'aGVsbG8=' } };
   const backend = {
+    async releaseCapture() { captureActive = false; },
     async request(method, args) {
       requests.push({ method, args });
       if (method === 'listWindows') return [window(self, '1', 'Private approval request'), window(privateApp, '2', 'Private document'), window(fixtureExecutable("Apps/Editor.exe"), '3', 'Public document')];
@@ -52,14 +54,18 @@ test('runtime routes protected observation and desktop capture through actual pe
   assert.equal(requests.length, before, 'protected app must be rejected before native capture');
 
   // Policy changes while native capture is running cannot return an old image.
+  captureActive = true;
   duringCapture = () => permissions.save({ mode: 'ask' });
   await assert.rejects(runtime.call('capture_desktop', {}), { code: 'policy_changed', actionExecuted: false });
+  assert.equal(captureActive, false, 'policy revocation releases the warm selected-window session');
   duringCapture = () => {};
   const controller = new AbortController(); controller.abort();
   const cancelledBefore = requests.length;
   await assert.rejects(runtime.call('capture_desktop', {}, controller.signal), { code: 'cancelled', actionExecuted: false });
   assert.equal(requests.length, cancelledBefore);
+  captureActive = true;
   permissions.stop();
+  assert.equal(captureActive, false, 'stop releases the warm session without another request');
   await assert.rejects(runtime.call('list_windows', {}), { code: 'user_stopped', actionExecuted: false });
 });
 
