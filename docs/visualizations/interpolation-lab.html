@@ -1,0 +1,385 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>같은 점, 다른 선 · Window Use</title>
+<style>
+:root {
+  color-scheme:light; --paper:#fff; --ink:#202123; --muted:#62656b; --rule:#e5e6e9;
+  --soft:#f7f7f8; --grid:#e6e8eb; --guide:#adb2b8; --plain:#535c6c;
+  --current:#bd5028; --alternative:#6851bc; --hybrid:#007764; --radius:14px;
+  font:14px/1.55 "Segoe UI Variable","Segoe UI","Apple SD Gothic Neo","Malgun Gothic",sans-serif;
+}
+@media(prefers-color-scheme:dark) {
+  :root {color-scheme:dark;--paper:#202022;--ink:#ececef;--muted:#b4b4bb;--rule:#404044;
+    --soft:#2b2b2f;--grid:#35353a;--guide:#71727a;--plain:#ccd3df;--current:#ff996f;
+    --alternative:#b8a4ff;--hybrid:#5fd5ba}
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--paper);color:var(--ink);word-break:keep-all}
+main{max-width:1400px;margin:auto;padding:36px clamp(16px,4vw,60px) 64px}
+header,.row,.controls,.tools,.label{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+header,.row{justify-content:space-between}
+header{margin-bottom:26px;align-items:flex-end}
+.brand{display:flex;align-items:center;gap:9px;color:var(--muted);font-size:13px;font-weight:600}
+.brand svg{color:var(--ink)}
+h1,h2,h3,p{margin:0}
+h1{font-size:clamp(28px,3vw,40px);letter-spacing:-.055em;line-height:1.25;margin:11px 0 8px;font-weight:650}
+p,small,footer{color:var(--muted)}
+button,select,input{font:inherit;color:inherit;cursor:pointer}
+button,select{background:var(--paper);border:1px solid var(--rule);border-radius:10px;padding:7px 12px}
+select{max-width:100%;padding-right:5px}
+button:hover,select:hover{background:var(--soft);border-color:var(--guide)}
+:focus-visible{outline:3px solid var(--alternative);outline-offset:3px}
+.controls{gap:8px}
+.controls label{display:inline-flex;align-items:center;gap:7px;cursor:pointer;font-size:13px;
+  background:var(--soft);padding:7px 11px;border-radius:9px}
+input[type=checkbox]{margin:0;accent-color:var(--ink);width:15px;height:15px}
+section{border-top:1px solid var(--rule);padding:21px 0 23px}
+h2{font-size:19px;letter-spacing:-.035em;display:flex;align-items:center;gap:10px}
+.num{font:500 12px ui-monospace,Consolas,monospace;color:var(--muted)}
+.row{margin-bottom:13px;min-height:34px}
+.row p{font-size:13px}
+.gallery{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:14px}
+.card{padding:0;border-radius:var(--radius);overflow:hidden;text-align:left;transition:border-color .15s;
+  display:flex;flex-direction:column;min-width:0}
+.card:hover{background:var(--paper);border-color:var(--line)}
+.card>*{width:100%}
+.label{font-size:13px;gap:7px;padding:13px 14px 0;font-weight:600;letter-spacing:-.02em}
+.dot{flex:none;width:8px;height:8px;background:var(--line);border-radius:50%}
+.expand{margin-left:auto;opacity:.55}
+.drawing{display:block;aspect-ratio:400/260;width:100%;color:var(--line);overflow:hidden}
+.stroke,.guide,.overlay,.axis{fill:none;stroke-linejoin:round;stroke-linecap:round}
+.stroke{stroke:currentColor;stroke-width:2.9}
+.sketch .stroke{stroke-width:2.45}
+.guide{stroke:var(--guide);stroke-dasharray:4 6;stroke-width:1.6}
+.overlay{stroke:var(--current);stroke-width:1.9;stroke-dasharray:6 5;opacity:.8}
+.anchor{fill:var(--paper);stroke:currentColor;stroke-width:1.65}
+.axis{stroke:var(--grid);stroke-width:1.3}
+.caption{display:flex;flex-wrap:wrap;gap:3px 8px;align-items:baseline;justify-content:space-between;
+  border-top:1px solid var(--rule);padding:10px 14px;color:var(--muted);font-size:12px;margin-top:auto}
+.caption b{font-size:14px;color:var(--line);letter-spacing:-.01em;font-variant-numeric:tabular-nums}
+.note{margin-top:11px;font-size:13px}
+details{margin-top:12px;font-size:13px;color:var(--muted)}
+summary{cursor:pointer;color:var(--ink);font-weight:600}
+details p{margin-top:7px}
+.variants{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
+.variants button{flex:auto;text-align:left}
+.variants b{display:block;font-size:15px;font-variant-numeric:tabular-nums;color:var(--alternative)}
+footer{font-size:13px;line-height:1.75;border-top:1px solid var(--rule);padding-top:20px}
+dialog{background:var(--paper);color:var(--ink);width:min(900px,96vw);max-width:96vw;max-height:94dvh;
+  padding:18px;border:1px solid var(--rule);border-radius:18px}
+dialog::backdrop{background:#1118}
+dialog .drawing{max-height:60dvh;margin:auto}
+dialog .label{padding:0;font-size:16px}
+dialog .tools{justify-content:space-between;margin-top:14px}
+dialog .caption{padding-inline:0}
+dialog p{margin-top:10px}
+@media(max-width:980px){.gallery{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:560px){
+  main{padding-top:22px}.gallery{gap:8px}.row{gap:6px}.label{font-size:12px;padding:10px 8px 0;gap:5px}
+  .caption{padding:7px 9px;line-height:1.4}.expand{display:none}.controls{gap:5px}
+  .controls label{font-size:12px;padding:7px}.tools{gap:6px}h2{font-size:17px}.dot{width:6px;height:6px}
+  .row p{width:100%}.card .caption b{width:100%}
+}
+@media(max-width:345px){.gallery{grid-template-columns:1fr}}
+@media print{main{padding:0}.gallery{grid-template-columns:repeat(4,1fr)}.controls,.expand{display:none}section{break-inside:avoid}}
+</style>
+</head>
+<body>
+<main>
+<header>
+  <div>
+    <div class="brand"><svg width="28" height="18" viewBox="0 0 28 18" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M3 14C10 14 13 4 24 4"/><circle cx="3" cy="14" r="2"/><circle cx="24" cy="4" r="2"/></svg>Window Use &nbsp;/&nbsp; 곡선 실험실</div>
+    <h1>같은 점, 다른 선</h1>
+    <p>각 그림을 눌러 확대하고, 같은 좌표에서 보간 방식만 바꿔 보세요.</p>
+  </div>
+  <div class="controls" id="global">
+    <label><input type="checkbox" id="points">입력점</label>
+    <label><input type="checkbox" id="guide" checked>기준선</label>
+    <label><input type="checkbox" id="overlay">현행과 겹치기</label>
+  </div>
+</header>
+<section>
+  <div class="row">
+    <div class="tools"><h2><span class="num">01</span>원</h2><p>입력 5개 · 위 → 오른쪽 → 아래 → 왼쪽 → 위</p></div>
+    <div class="tools"><label for="variant">세 번째 방식</label><select id="variant"></select></div>
+  </div>
+  <div class="gallery" id="circle"></div>
+  <p class="note">위쪽 이음새를 보세요. 끝점을 연결하면 꺾임은 사라지지만, 일정한 반지름까지 보장되지는 않습니다.</p>
+  <details open>
+    <summary>원 보간식별 최대 반지름 오차 · 반지름 100px</summary>
+    <div class="variants" id="variants"></div>
+    <p>원 위의 서로 다른 점은 4개입니다. 다섯 번째 점은 선을 닫기 위해 첫 점을 반복합니다. 좌표만으로는 마름모와 구분할 수 없어 여기서는 원이라는 의도를 직접 지정했습니다.</p>
+  </details>
+</section>
+<section>
+  <div class="row"><div class="tools"><h2><span class="num">02</span>캐릭터 선화 러프</h2><p id="sketchCount"></p></div>
+  <p>귀 끝과 스카프의 각, 둥근 볼을 비교하세요.</p></div>
+  <div class="gallery" id="sketch"></div>
+  <p class="note">맨 오른쪽은 귀와 옷깃처럼 각이 필요한 지점에서만 곡선을 나눕니다. 눈과 볼은 부드럽게 잇습니다.</p>
+</section>
+<section>
+  <div class="row"><div class="tools"><h2><span class="num">03</span>계단식 그래프</h2><p>입력 10개 · 수평 유지와 수직 변화</p></div>
+  <p>수평 구간 위아래에 없던 굴곡이 생기는지 보세요.</p></div>
+  <div class="gallery" id="steps"></div>
+  <p class="note">값이 한 번에 바뀌는 그래프라면 모서리를 보존해야 합니다. 이런 경우에는 직선 연결 자체가 정확한 경로입니다.</p>
+</section>
+<footer>
+  <strong>읽는 법</strong>　회색 점선은 원 또는 입력점을 이은 직선, 주황색 점선은 현행 방식입니다.
+  현행은 Window Use의 구심 Catmull–Rom(α = 0.5)과 반사 끝점 조건을 따릅니다.
+  오른쪽 열은 그림의 의도에 맞춰 방식을 고른 예시이며 자동 판별 결과가 아닙니다.
+  <details><summary>오차 계산과 실제 마우스 입력의 차이</summary>
+    <p>각 구간을 매개변수 기준 1,024등분해 계산했습니다. 원은 중심과의 거리에서 반지름을 뺀 절댓값, 그래프는 각 표본과 기준 꺾은선 사이의 최단 거리 중 최댓값을 표시합니다. 단위는 원본 좌표계의 px이며, 확대 크기와 무관합니다. 값은 표본 근사치이고 10⁻⁹px 미만은 0으로 표시합니다.</p>
+    <p>선화는 정답 경로가 없으므로 수치 점수를 매기지 않았습니다. 이 HTML은 연속 곡선을 시각화합니다. 실제 정수 픽셀 반올림, 드래그 재표본화, 운영체제 및 그림 앱의 보정은 포함하지 않습니다.</p>
+  </details>
+</footer>
+</main>
+<dialog id="view" aria-labelledby="title">
+  <div class="row"><h2 id="title"></h2><button id="close">닫기</button></div>
+  <div id="zoom"></div>
+  <div class="tools"><select id="method" aria-label="확대할 보간 방식"></select>
+    <div class="controls"><label><input type="checkbox" id="zoomPoints">입력점</label><label><input type="checkbox" id="zoomGuide">기준선</label><label><input type="checkbox" id="zoomOverlay">현행과 겹치기</label></div>
+  </div>
+  <p id="description"></p>
+</dialog>
+<script>
+'use strict';
+const $ = id => document.getElementById(id);
+const circle = [[200,30],[300,130],[200,230],[100,130],[200,30]];
+const steps = [[38,216],[110,216],[110,171],[175,171],[175,111],[243,111],[243,142],[302,142],[302,53],[364,53]];
+// Original line study. Each stroke has its own pen lift. Corners are explicit, not inferred.
+const sketch = [];
+function ink(points, corners=[], weight=1) { sketch.push({points, corners, weight}); }
+ink([[142,74],[140,49],[144,17],[168,32],[184,48],[207,45],[226,48],[244,28],[263,19],
+     [267,49],[264,77],[279,104],[276,132],[257,154],[223,165],[182,165],[147,153],
+     [127,134],[123,107],[132,83],[142,74]],[2,4,6,8],1.3);
+ink([[151,62],[151,33],[173,51]],[1]);
+ink([[238,53],[256,34],[256,65]],[1]);
+ink([[171,55],[181,44],[178,32],[195,41],[201,33],[211,45]],[2,3,4],.9);
+ink([[165,78],[155,78],[150,81]],[],.85);
+ink([[229,78],[239,76],[244,79]],[],.85);
+for (const x of [166,232]) {
+  ink([[x-13,104],[x-10,93],[x-2,89],[x+7,92],[x+10,102],[x+7,114],[x,118],[x-8,115],[x-13,104]],[],1.15);
+  ink([[x-13,100],[x-17,94]],[],1.25);
+  ink([[x,99],[x+2,105],[x,110]],[],2.6);
+  ink([[x-7,96],[x-4,94]],[],.8);
+  for(let i=0;i<3;i++) ink([[x-13+i*7,124],[x-17+i*7,130]],[],.7);
+}
+ink([[194,115],[204,115],[199,119],[194,115]],[0,1,2]);
+ink([[185,127],[190,131],[195,130],[199,126],[204,130],[210,130],[214,125]],[3]);
+ink([[192,133],[198,142],[205,139],[208,132]],[],.8);
+ink([[137,113],[114,108],[101,108]],[],.8);
+ink([[139,123],[116,124],[103,129]],[],.8);
+ink([[263,111],[285,104],[298,105]],[],.8);
+ink([[262,123],[284,122],[301,126]],[],.8);
+ink([[149,155],[140,167],[151,188],[181,200],[221,200],[256,186],[264,168],[255,156]],[],1.25);
+ink([[149,171],[180,183],[215,186],[254,172]],[],.85);
+ink([[159,192],[135,208],[117,236]],[],1.25);
+ink([[241,194],[261,207],[279,237]],[],1.25);
+ink([[154,222],[150,238]],[],.85);
+ink([[244,222],[249,238]],[],.85);
+ink([[207,199],[218,217],[207,232],[192,218],[207,199]],[0,1,2,3]);
+ink([[259,173],[287,157],[329,155],[314,171],[337,183],[292,185],[256,187]],[2,3,4],1.18);
+ink([[267,176],[286,170],[303,168]],[],.8);
+ink([[263,188],[285,197],[309,227],[290,223],[288,240],[270,207],[249,190]],[2,3,4]);
+ink([[94,49],[100,66],[117,72],[100,78],[94,95],[88,78],[71,72],[88,66],[94,49]],[0,1,2,3,4,5,6,7],.92);
+ink([[305,39],[309,51],[321,55],[309,59],[305,71],[301,59],[289,55],[301,51],[305,39]],[0,1,2,3,4,5,6,7],.86);
+ink([[112,36],[118,46]],[],.8);
+ink([[102,44],[111,51]],[],.8);
+ink([[298,81],[291,90]],[],.8);
+ink([[308,87],[298,94]],[],.8);
+
+const scenes = {
+  circle:{name:'원', strokes:[{points:circle}], methods:['line','current','closed','arc']},
+  sketch:{name:'캐릭터 선화 러프', strokes:sketch, methods:['line','current','uniform','corner']},
+  steps:{name:'계단식 그래프', strokes:[{points:steps,corners:steps.map((_,i)=>i)}], methods:['line','current','uniform','corner']}
+};
+const names = {
+  line:'직선 연결', current:'현행 Catmull–Rom', closed:'닫힌 Catmull–Rom',
+  uniform:'균일 Catmull–Rom', cubic:'3차 베지어', rational:'유리 2차 베지어',
+  arc:'원호 보간', corner:'모서리 보존'
+};
+const descriptions = {
+  line:'각 입력점을 직선으로 연결합니다. 곡률이 없어 직각을 그대로 유지합니다.',
+  current:'구심 Catmull–Rom은 점 간 거리의 제곱근으로 간격을 정합니다. 양 끝에 이웃점을 반사하므로 닫힌 모양도 시작과 끝의 접선이 다를 수 있습니다.',
+  closed:'현행과 같은 구심 보간이지만 마지막 점 다음에 처음 구간이 이어지도록 이웃점을 순환시킵니다. 이음새의 접선은 맞지만 원호보다 안쪽을 지나갑니다.',
+  uniform:'Catmull–Rom의 매개변수 간격을 모두 1로 둡니다(α = 0). 끝점 처리는 현행과 같습니다. 길이가 다른 구간을 이을 때 차이가 커집니다.',
+  cubic:'각 사분원 양끝의 접선 방향으로 반지름의 4/3 × tan(π/8) ≈ 0.552285배만큼 제어점을 둡니다. 원과 거의 같지만 완전히 일치하지는 않습니다.',
+  rational:'사분원 양끝 접선의 교점을 중간 제어점으로, 가중치를 (1, √2/2, 1)로 둡니다. 이 유리 2차 베지어는 수학적으로 정확한 원호입니다.',
+  arc:'x = 200 + 100 cos θ, y = 130 + 100 sin θ. 각도를 −90°에서 270°까지 증가시키므로 반지름이 일정합니다.',
+  corner:'표시한 모서리의 양쪽 접선을 분리합니다. 두 점만 남은 구간은 직선, 나머지는 구심 Catmull–Rom입니다. 닫힌 선의 일반 이음새는 순환 연결합니다.'
+};
+const variants = ['closed','cubic','rational'];
+const colors = {line:'plain',current:'current',corner:'hybrid',arc:'hybrid'};
+const dist = (a,b) => Math.hypot(a[0]-b[0],a[1]-b[1]);
+const add = (a,b) => [a[0]+b[0],a[1]+b[1]];
+const sub = (a,b) => [a[0]-b[0],a[1]-b[1]];
+const scale = (a,k) => [a[0]*k,a[1]*k];
+const reflect = (a,b) => add(a,sub(a,b));
+const center=[200,130];
+
+// Same tangents as native/multi-pointer/curve-path.hpp, before flattening and pixel rounding.
+function spline(points, i, method, corners=[]) {
+  const n=points.length-1, a=points[i], b=points[i+1];
+  const loop=(method==='closed'||method==='corner') && dist(points[0],points[n])===0;
+  const sharp=j=>method==='corner' && corners.includes(loop ? j%n : j);
+  const prev=sharp(i) ? null : points[i-1] ?? (loop ? points[n-1] : null);
+  const next=sharp(i+1) ? null : points[i+2] ?? (loop ? points[1] : null);
+  if(!prev && !next) return null;
+  const p=prev??reflect(a,b), q=next??reflect(b,a);
+  const gap=(x,y)=>method==='uniform' ? 1 : Math.sqrt(dist(x,y));
+  const h=gap(a,b);
+  function tangent(x,y,z,u,v) {
+    return scale(add(sub(scale(sub(y,x),1/u),scale(sub(z,x),1/(u+v))),scale(sub(z,y),1/v)),h/3);
+  }
+  return [add(a,tangent(p,a,b,gap(p,a),h)),sub(b,tangent(a,b,q,h,gap(b,q)))];
+}
+
+function segment(stroke,i,method) {
+  const {points,corners}=stroke, a=points[i], b=points[i+1];
+  if(method==='arc') return {
+    command:'A100 100 0 0 1 '+b,
+    at:t=>{const angle=(i+t-1)*Math.PI/2;return add(center,[100*Math.cos(angle),100*Math.sin(angle)]);}
+  };
+  if(method==='rational') {
+    const handle=sub(add(a,b),center);
+    return {at:t=>{
+      const u=1-t, w=Math.SQRT2*u*t;
+      return scale(add(add(scale(a,u*u),scale(handle,w)),scale(b,t*t)),1/(u*u+w+t*t));
+    }};
+  }
+  let handles;
+  if(method==='cubic') {
+    const k=4/3*Math.tan(Math.PI/8);
+    handles=[add(a,scale(sub(b,center),k)),add(b,scale(sub(a,center),k))];
+  } else if(method!=='line') handles=spline(points,i,method,corners);
+  if(!handles) return {command:'L'+b,at:t=>add(a,scale(sub(b,a),t))};
+  const [c,d]=handles;
+  return {command:'C'+c+' '+d+' '+b,at:t=>{
+    const u=1-t;
+    return add(add(scale(a,u**3),scale(c,3*u*u*t)),add(scale(d,3*u*t*t),scale(b,t**3)));
+  }};
+}
+
+function stepError([x,y]) {
+  let best=Infinity;
+  for(let i=1;i<steps.length;i++) {
+    const [x0,y0]=steps[i-1], [x1,y1]=steps[i];
+    // The bounding box is the segment itself for a horizontal or vertical edge.
+    const dx=Math.max(0,Math.min(x0,x1)-x,x-Math.max(x0,x1));
+    const dy=Math.max(0,Math.min(y0,y1)-y,y-Math.max(y0,y1));
+    best=Math.min(best,Math.hypot(dx,dy));
+  }
+  return best;
+}
+const cache=new Map();
+function geometry(scene,method) {
+  const key=scene+':'+method;
+  if(cache.has(key)) return cache.get(key);
+  let error=0;
+  const paths=scenes[scene].strokes.map(stroke=>{
+    let d='M'+stroke.points[0];
+    for(let i=0;i<stroke.points.length-1;i++) {
+      const piece=segment(stroke,i,method);
+      if(piece.command) d+=piece.command;
+      if(scene==='sketch') continue;
+      for(let j=1;j<=1024;j++) {
+        const p=piece.at(j/1024);
+        if(!piece.command && j%8===0) d+='L'+p;
+        const deviation=scene==='circle' ? Math.abs(dist(p,center)-100) : stepError(p);
+        error=Math.max(error,deviation);
+      }
+    }
+    return d;
+  });
+  const result={paths,error};
+  cache.set(key,result);
+  return result;
+}
+function format(n) {
+  return (n<1e-9 ? '0' : n.toFixed(n<.1 ? 4 : 2))+' px';
+}
+function caption(scene,method) {
+  if(scene==='sketch') return ['각진 윤곽','구심 · α = 0.5','균일 · α = 0','각과 곡선 분리'][scenes.sketch.methods.indexOf(method)];
+  return format(geometry(scene,method).error);
+}
+function svg(scene,method,settings) {
+  const model=scenes[scene];
+  function paths(which,kind) {
+    return geometry(scene,which).paths.map((d,i)=>{
+      const w=model.strokes[i].weight??1;
+      return '<path class="'+kind+'" d="'+d+'" style="opacity:'+Math.min(1,w)+';'+
+        (kind==='stroke' && scene==='sketch'?'stroke-width:'+2.45*w:'')+'"/>';
+    }).join('');
+  }
+  let content='';
+  if(scene==='steps') {
+    for(let y=40;y<=220;y+=45) content+='<path class="axis" d="M28 '+y+'H374"/>';
+    content+='<path class="axis" d="M28 27V231H374"/>';
+  }
+  if(settings.guide) content+=paths(scene==='circle'?'arc':'line','guide');
+  content+=paths(method,'stroke');
+  if(settings.overlay && method!=='current') content+=paths('current','overlay');
+  if(settings.points) for(const stroke of model.strokes) {
+    for(const [x,y] of stroke.points)
+      content+='<circle class="anchor" cx="'+x+'" cy="'+y+'" r="'+(scene==='sketch'?2.4:4.7)+'"/>';
+  }
+  return '<svg viewBox="0 0 400 260" class="drawing '+scene+'" aria-hidden="true">'+content+'</svg>';
+}
+const labels={circle:'최대 반지름 오차',sketch:'선 처리',steps:'최대 경로 이탈'};
+function result(scene,method,settings) {
+  return svg(scene,method,settings)+'<span class="caption">'+labels[scene]+'<b>'+caption(scene,method)+'</b></span>';
+}
+const expand='<svg class="expand" width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><path d="M10 2h4v4m0-4L9 7M6 14H2v-4m0 4 5-5"/></svg>';
+function drawGallery() {
+  const settings={points:$('points').checked,guide:$('guide').checked,overlay:$('overlay').checked};
+  scenes.circle.methods[2]=$('variant').value;
+  for(const [scene,model] of Object.entries(scenes)) {
+    $(scene).replaceChildren(...model.methods.map(method=>{
+      const card=document.createElement('button');
+      card.className='card';
+      card.style.setProperty('--line','var(--'+(colors[method]??'alternative')+')');
+      card.setAttribute('aria-label',model.name+' · '+names[method]+' 확대, '+labels[scene]+' '+caption(scene,method));
+      card.innerHTML='<span class="label"><span class="dot"></span>'+names[method]+expand+'</span>'+result(scene,method,settings);
+      card.onclick=()=>openDetail(scene,method);
+      return card;
+    }));
+  }
+}
+let activeScene;
+function openDetail(scene,method) {
+  activeScene=scene;
+  $('title').textContent=scenes[scene].name;
+  const choices=scene==='circle'?['line','current',...variants,'arc']:scenes[scene].methods;
+  $('method').replaceChildren(...choices.map(k=>new Option(names[k],k)));
+  $('method').value=method;
+  $('zoomPoints').checked=$('points').checked;
+  $('zoomGuide').checked=$('guide').checked;
+  $('zoomOverlay').checked=$('overlay').checked;
+  drawZoom();
+  $('view').showModal();
+}
+function drawZoom() {
+  const method=$('method').value;
+  $('zoom').style.setProperty('--line','var(--'+(colors[method]??'alternative')+')');
+  $('zoom').innerHTML=result(activeScene,method,{points:$('zoomPoints').checked,guide:$('zoomGuide').checked,overlay:$('zoomOverlay').checked});
+  $('description').textContent=descriptions[method];
+}
+$('close').onclick=()=>$('view').close();
+$('view').onchange=drawZoom;
+$('global').onchange=drawGallery;
+$('sketchCount').textContent='별을 두른 고양이 · '+sketch.length+'획';
+for(const key of variants) $('variant').add(new Option(names[key],key));
+$('variant').onchange=drawGallery;
+for(const key of [...variants,'arc']) {
+  const b=document.createElement('button');
+  b.innerHTML=names[key]+'<b>'+format(geometry('circle',key).error)+'</b>';
+  b.onclick=()=>openDetail('circle',key);
+  $('variants').append(b);
+}
+drawGallery();
+</script>
+</body>
+</html>
