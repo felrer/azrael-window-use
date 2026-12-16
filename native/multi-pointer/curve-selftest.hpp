@@ -16,7 +16,7 @@ inline int curveSelftest() {
         previous=s.fraction; last=s.point;
     }
     const auto p=parse(json::array({json::array({0,0}),json::array({0,100}),json::array({100,100}),json::array({100,0})}));
-    const auto c=curve::piece(p[0],p[1],p[2],p[3]);
+    const auto c=curve::piece(p,1);
     const auto middle=(c.a+c.b*3+c.c*3+c.d)/8;
     require(std::abs(middle.x-50)<1e-9 && std::abs(middle.y-112.5)<1e-9,"selftest","Known symmetric Catmull-Rom midpoint differs");
     const auto arc=curve::plan(p,900);
@@ -26,7 +26,7 @@ inline int curveSelftest() {
     const auto duplicate=parse(json::array({json::array({0,0}),json::array({0,0}),json::array({100,100}),json::array({100,100})}));
     require(duplicate.size()==2 && same(curve::plan(duplicate,300).end,{100,100}),"selftest","Consecutive duplicates must collapse");
     const auto uneven=parse(json::array({json::array({0,0}),json::array({200,100}),json::array({201,101}),json::array({400,0})}));
-    const auto u=curve::piece(uneven[0],uneven[1],uneven[2],uneven[3]);
+    const auto u=curve::piece(uneven,1);
     const auto midpoint=(u.a+u.b*3+u.c*3+u.d)/8;
     // Independent Barry-Goldman knot interpolation reference, not uniform knots.
     require(std::abs(midpoint.x-200.5004620577163)<1e-9 && std::abs(midpoint.y-100.64734814437605)<1e-9,
@@ -35,6 +35,28 @@ inline int curveSelftest() {
     require(irregular.samples.size()<=2048 && irregular.samples.back().fraction==1,"selftest","Uneven anchors must produce a bounded complete path");
     const auto reverse=curve::plan(std::vector<curve::Vec>(uneven.rbegin(),uneven.rend()),500);
     require(std::abs(irregular.length-reverse.length)<1e-7,"selftest","Centripetal curve length must be reversal symmetric");
+    // Endpoint reflection or unscaled tangents would pull a quadrant inside the circle.
+    auto ring=parse(json::parse("[[0,-100],[100,0],[0,100],[-100,0],[0,-100],[0,-100]]"));
+    const auto circle=curve::plan(ring,900);
+    require(same(circle.start,{0,-100}) && same(circle.samples.back().point,circle.start),
+        "selftest","Closed stroke must return to its first anchor");
+    for (const auto& sample : circle.samples)
+        require(std::abs(std::hypot(double(sample.point.x),double(sample.point.y))-100)<1,
+            "selftest","Rounded five-point circle exceeded radial tolerance");
+    for (size_t i=0;i+1<ring.size();++i) {
+        const auto part=curve::piece(ring,i);
+        const auto midpointOnArc=(part.a+part.b*3+part.c*3+part.d)/8;
+        require(std::abs(curve::length(midpointOnArc)-100)<1e-9,"selftest","Quarter-circle midpoint lost its radius");
+    }
+    const std::vector<curve::Vec> loop{{0,0},{90,0},{70,60},{0,30},{0,0}};
+    const auto first=curve::piece(loop,0),finalPiece=curve::piece(loop,3);
+    const auto outgoing=(first.b-first.a)/std::sqrt(90.0),incoming=(finalPiece.d-finalPiece.c)/std::sqrt(30.0);
+    require(curve::distance(outgoing,incoming)<1e-9 && outgoing.x>0 && outgoing.y<0,
+        "selftest","Uneven closed stroke lost its shared seam tangent");
+    ring.back().x=1;
+    const auto open=curve::piece(ring,0);
+    require(curve::distance(open.b,open.a+(open.d-open.a)/3)<1e-9,
+        "selftest","A one-pixel gap must retain open endpoint reflection and zero tension");
     const auto rejected=[](const std::function<void()>& f){bool failed=false;try{f();}catch(const Failure&){failed=true;}require(failed,"selftest","Invalid curve was accepted");};
     rejected([&]{parse(json::array({json::array({0,0}),json::array({0,0})}));});
     rejected([&]{parse(json::array({json::array({0,0}),json::array({1.5,2})}));});

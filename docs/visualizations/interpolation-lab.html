@@ -97,7 +97,8 @@ dialog p{margin-top:10px}
 .params input[type=range]{display:block;margin:8px 0 9px;width:100%;accent-color:var(--alternative);height:20px}
 .params .keys button{padding:3px 9px;font-size:12px;border-radius:7px}
 .loop label{display:inline-flex;align-items:center;gap:8px}
-.loop p{font-size:13px;margin-top:8px}
+.loop p{font-size:13px;margin-top:6px}
+.loop label{display:flex;margin-bottom:5px}
 #live{grid-template-columns:repeat(3,minmax(0,1fr));margin:14px 0 10px}
 #live .caption{font-size:13px}
 #live .caption b{font-size:16px}
@@ -131,7 +132,7 @@ dialog p{margin-top:10px}
   <div class="controls" id="global">
     <label><input type="checkbox" id="points">입력점</label>
     <label><input type="checkbox" id="guide" checked>기준선</label>
-    <label><input type="checkbox" id="overlay">현행과 겹치기</label>
+    <label><input type="checkbox" id="overlay">0.2.35와 겹치기</label>
   </div>
 </header>
 <div class="tuner" role="group" aria-label="Catmull–Rom 실시간 조정">
@@ -152,7 +153,8 @@ dialog p{margin-top:10px}
     </div>
     <div class="loop">
       <label><input type="checkbox" id="closed">Closed · 이음새 연결</label>
-      <p>처음과 끝이 같은 획만 순환합니다. 열린 선은 닫지 않습니다.</p>
+      <label><input type="checkbox" id="onlyClosed">닫힌 획에만 장력 적용</label>
+      <p>첫 점과 끝점이 같은 획만 닫힙니다.</p>
     </div>
   </div>
 </div>
@@ -184,8 +186,8 @@ dialog p{margin-top:10px}
   <p class="note">값이 한 번에 바뀌는 그래프라면 모서리를 보존해야 합니다. 이런 경우에는 직선 연결 자체가 정확한 경로입니다.</p>
 </section>
 <footer>
-  <strong>읽는 법</strong>　회색 점선은 원 또는 입력점을 이은 직선, 주황색 점선은 현행 방식입니다. 상단 세 그림만 조정값을 반영하며, 아래 비교표는 고정입니다.
-  현행은 Window Use의 구심 Catmull–Rom(α = 0.5)과 반사 끝점 조건을 따릅니다.
+  <strong>읽는 법</strong>　회색 점선은 원 또는 입력점을 이은 직선, 주황색 점선은 기존 0.2.35 방식입니다. 상단 세 그림만 조정값을 반영하며, 아래 비교표는 고정입니다.
+  0.2.35에서는 구심 Catmull–Rom(α = 0.5)과 반사 끝점 조건을 따릅니다.
   오른쪽 열은 그림의 의도에 맞춰 방식을 고른 예시이며 자동 판별 결과가 아닙니다.
   <details><summary>오차 계산과 실제 마우스 입력의 차이</summary>
     <p>각 구간을 매개변수 기준 1,024등분해 계산했습니다. 원은 중심과의 거리에서 반지름을 뺀 절댓값, 그래프는 각 표본과 기준 꺾은선 사이의 최단 거리 중 최댓값을 표시합니다. 단위는 원본 좌표계의 px이며, 확대 크기와 무관합니다. 값은 표본 근사치이고 10⁻⁹px 미만은 0으로 표시합니다.</p>
@@ -197,7 +199,7 @@ dialog p{margin-top:10px}
   <div class="row"><h2 id="title"></h2><button id="close">닫기</button></div>
   <div id="zoom"></div>
   <div class="tools"><select id="method" aria-label="확대할 보간 방식"></select>
-    <div class="controls"><label><input type="checkbox" id="zoomPoints">입력점</label><label><input type="checkbox" id="zoomGuide">기준선</label><label><input type="checkbox" id="zoomOverlay">현행과 겹치기</label></div>
+    <div class="controls"><label><input type="checkbox" id="zoomPoints">입력점</label><label><input type="checkbox" id="zoomGuide">기준선</label><label><input type="checkbox" id="zoomOverlay">0.2.35와 겹치기</label></div>
   </div>
   <p id="description"></p>
 </dialog>
@@ -255,7 +257,7 @@ const scenes = {
 };
 const names = {
   tuned:'실시간 조정',
-  line:'직선 연결', current:'현행 Catmull–Rom', closed:'닫힌 Catmull–Rom',
+  line:'직선 연결', current:'0.2.35 Catmull–Rom', closed:'닫힌 Catmull–Rom',
   uniform:'균일 Catmull–Rom', cubic:'3차 베지어', rational:'유리 2차 베지어',
   arc:'원호 보간', corner:'모서리 보존'
 };
@@ -263,8 +265,8 @@ const descriptions = {
   tuned:'장력 τ는 두 접선의 길이에 1 − τ를 곱합니다. α는 이웃한 두 점 사이 거리의 지수입니다. Closed는 시작점과 끝점이 일치하는 획에만 적용됩니다.',
   line:'각 입력점을 직선으로 연결합니다. 곡률이 없어 직각을 그대로 유지합니다.',
   current:'구심 Catmull–Rom은 점 간 거리의 제곱근으로 간격을 정합니다. 양 끝에 이웃점을 반사하므로 닫힌 모양도 시작과 끝의 접선이 다를 수 있습니다.',
-  closed:'현행과 같은 구심 보간이지만 마지막 점 다음에 처음 구간이 이어지도록 이웃점을 순환시킵니다. 이음새의 접선은 맞지만 원호보다 안쪽을 지나갑니다.',
-  uniform:'Catmull–Rom의 매개변수 간격을 모두 1로 둡니다(α = 0). 끝점 처리는 현행과 같습니다. 길이가 다른 구간을 이을 때 차이가 커집니다.',
+  closed:'0.2.35와 같은 구심 보간이지만 마지막 점 다음에 처음 구간이 이어지도록 이웃점을 순환시킵니다. 이음새의 접선은 맞지만 원호보다 안쪽을 지나갑니다.',
+  uniform:'Catmull–Rom의 매개변수 간격을 모두 1로 둡니다(α = 0). 끝점 처리는 0.2.35와 같습니다. 길이가 다른 구간을 이을 때 차이가 커집니다.',
   cubic:'각 사분원 양끝의 접선 방향으로 반지름의 4/3 × tan(π/8) ≈ 0.552285배만큼 제어점을 둡니다. 원과 거의 같지만 완전히 일치하지는 않습니다.',
   rational:'사분원 양끝 접선의 교점을 중간 제어점으로, 가중치를 (1, √2/2, 1)로 둡니다. 이 유리 2차 베지어는 수학적으로 정확한 원호입니다.',
   arc:'x = 200 + 100 cos θ, y = 130 + 100 sin θ. 각도를 −90°에서 270°까지 증가시키므로 반지름이 일정합니다.',
@@ -284,9 +286,9 @@ function spline(points, i, method, corners=[]) {
   const n=points.length-1, a=points[i], b=points[i+1];
   const adjusted=method==='tuned';
   const alpha=adjusted ? tuning.alpha : method==='uniform' ? 0 : .5;
-  const strength=adjusted ? 1-tuning.tension : 1;
   const closed=adjusted ? tuning.closed : method==='closed'||method==='corner';
   const loop=closed && dist(points[0],points[n])===0;
+  const strength=adjusted && (!tuning.onlyClosed || loop) ? 1-tuning.tension : 1;
   const sharp=j=>method==='corner' && corners.includes(loop ? j%n : j);
   const prev=sharp(i) ? null : points[i-1] ?? (loop ? points[n-1] : null);
   const next=sharp(i+1) ? null : points[i+2] ?? (loop ? points[1] : null);
@@ -422,7 +424,7 @@ function drawGallery() {
 const circleTension=5-4*Math.SQRT2;
 let tuning;
 const presets=[
-  ['현행',.5,0,false],['닫힌 선화',.5,0,true],['원 근사',.5,circleTension,true],
+  ['현행',.5,circleTension,true,true],['0.2.35',.5,0,false],['닫힌 선화',.5,0,true],['원 근사',.5,circleTension,true],
   ['둥근 윤곽',.5,-.4,true],['계단',.5,1,false]
 ];
 const alphaKeys=[[0,'0 균일'],[.5,'0.5 구심'],[1,'1 현 길이']];
@@ -439,21 +441,23 @@ function buttons(id,items,caption,apply) {
 function mark(id,items,selected) {
   items.forEach((item,i)=>$(id).children[i].setAttribute('aria-pressed',String(selected(item))));
 }
-buttons('presets',presets,p=>p[0],([,alpha,tension,closed])=>({alpha,tension,closed}));
+buttons('presets',presets,p=>p[0],([,alpha,tension,closed,onlyClosed=false])=>({alpha,tension,closed,onlyClosed}));
 buttons('alphas',alphaKeys,k=>k[1],([alpha])=>({...tuning,alpha}));
 buttons('tensions',tensionKeys,showNumber,tension=>({...tuning,tension}));
 function setTuning(state) {
   tuning=state;
-  const {alpha,tension,closed}=state;
+  const {alpha,tension,closed,onlyClosed}=state;
   $('alpha').value=alpha;
   $('tension').value=tension;
   $('closed').checked=closed;
+  $('onlyClosed').disabled=!closed;
+  $('onlyClosed').checked=onlyClosed;
   $('alphaValue').value=showNumber(alpha);
   $('tensionValue').value=showNumber(tension);
-  mark('presets',presets,([,a,t,c])=>a===alpha && t===tension && c===closed);
+  mark('presets',presets,([,a,t,c,o=false])=>a===alpha && t===tension && c===closed && o===onlyClosed);
   mark('alphas',alphaKeys,([a])=>a===alpha);
   mark('tensions',tensionKeys,t=>t===tension);
-  $('hint').textContent=tension===1?'τ = 1이면 접선 길이가 0이 되어 각 구간이 직선이 됩니다.':
+  $('hint').textContent=onlyClosed?'닫힌 획에는 선택한 τ를, 열린 획에는 τ = 0을 적용합니다.':tension===1?'τ = 1이면 접선 길이가 0이 되어 각 구간이 직선이 됩니다.':
     tension===circleTension && closed?'τ = 5 − 4√2를 적용했습니다. 원호를 3차 곡선으로 근사합니다.':
     'τ가 작아질수록 접선이 길어져 굴곡이 커집니다.';
   for(const scene of Object.keys(scenes)) cache.delete(scene+':tuned');
@@ -461,7 +465,8 @@ function setTuning(state) {
 }
 $('alpha').oninput=e=>setTuning({...tuning,alpha:e.target.valueAsNumber});
 $('tension').oninput=e=>setTuning({...tuning,tension:Math.round(e.target.valueAsNumber*1000)/1000});
-$('closed').onchange=e=>setTuning({...tuning,closed:e.target.checked});
+$('closed').onchange=e=>setTuning({...tuning,closed:e.target.checked,onlyClosed:e.target.checked && tuning.onlyClosed});
+$('onlyClosed').onchange=e=>setTuning({...tuning,onlyClosed:e.target.checked});
 let activeScene;
 function openDetail(scene,method) {
   activeScene=scene;
@@ -479,7 +484,7 @@ function drawZoom() {
   const method=$('method').value;
   $('zoom').style.setProperty('--line','var(--'+(colors[method]??'alternative')+')');
   $('zoom').innerHTML=result(activeScene,method,{points:$('zoomPoints').checked,guide:$('zoomGuide').checked,overlay:$('zoomOverlay').checked});
-  const values='α '+showNumber(tuning.alpha)+' · τ '+showNumber(tuning.tension)+' · Closed '+(tuning.closed?'ON':'OFF');
+  const values='α '+showNumber(tuning.alpha)+' · τ '+showNumber(tuning.tension)+' · Closed '+(tuning.closed?'ON':'OFF')+(tuning.onlyClosed?' · 열린 획 τ = 0':'');
   $('description').textContent=(method==='tuned'?values+' — ':'')+descriptions[method];
 }
 $('close').onclick=()=>$('view').close();
@@ -494,7 +499,7 @@ for(const key of [...variants,'arc']) {
   b.onclick=()=>openDetail('circle',key);
   $('variants').append(b);
 }
-setTuning({alpha:.5,tension:circleTension,closed:true});
+setTuning({alpha:.5,tension:circleTension,closed:true,onlyClosed:true});
 drawGallery();
 </script>
 </body>

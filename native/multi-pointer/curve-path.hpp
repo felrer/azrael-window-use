@@ -20,11 +20,21 @@ inline double chordDistance(Vec p,Vec a,Vec b) {
     return distance(p,mix(a,b,f));
 }
 struct Cubic { Vec a,b,c,d; };
-inline Cubic piece(Vec p0,Vec p1,Vec p2,Vec p3) {
+inline Cubic piece(const std::vector<Vec>& points,size_t i) {
+    const size_t last=points.size()-1;
+    const auto p1=points[i],p2=points[i+1];
+    // A repeated endpoint closes the stroke, but is not its own neighbor.
+    const bool closed=points.front().x==points.back().x && points.front().y==points.back().y;
+    const auto p0=i ? points[i-1] : (closed ? points[last-1] : p1*2-p2);
+    const auto p3=i+1<last ? points[i+2] : (closed ? points[1] : p2*2-p1);
     const double h0=std::sqrt(distance(p0,p1)),h1=std::sqrt(distance(p1,p2)),h2=std::sqrt(distance(p2,p3));
     const auto m1=((p1-p0)/h0-(p2-p0)/(h0+h1)+(p2-p1)/h1)*h1;
     const auto m2=((p2-p1)/h1-(p3-p1)/(h1+h2)+(p3-p2)/h2)*h1;
-    return {p1,p1+m1/3,p2-m2/3,p2};
+    if (!closed) return {p1,p1+m1/3,p2-m2/3,p2};
+    // Tension = 5 - 4*sqrt(2). Four cardinal anchors give the standard
+    // quarter-circle Bezier handles, each 4/3*tan(pi/8) radii long.
+    const double handleScale=4*(std::sqrt(2.0)-1)/3;
+    return {p1,p1+m1*handleScale,p2-m2*handleScale,p2};
 }
 inline void flatten(const Cubic& c,std::vector<Vec>& out,unsigned depth=0) {
     require(out.size()<16384,"path_too_complex","Curve subdivision exceeds the bounded path capacity");
@@ -62,10 +72,8 @@ inline Path plan(const std::vector<Vec>& points,unsigned duration) {
     std::vector<Segment> segments;
     Path path; path.start=pixel(points.front()); path.end=pixel(points.back());
     for (size_t i=0;i+1<points.size();++i) {
-        const auto p1=points[i],p2=points[i+1];
-        const auto p0=i?points[i-1]:p1*2-p2,p3=i+2<points.size()?points[i+2]:p2*2-p1;
-        Segment s; s.points.push_back(p1); s.cumulative.push_back(0);
-        flatten(piece(p0,p1,p2,p3),s.points);
+        Segment s; s.points.push_back(points[i]); s.cumulative.push_back(0);
+        flatten(piece(points,i),s.points);
         for (size_t j=1;j<s.points.size();++j) { s.length+=distance(s.points[j-1],s.points[j]); s.cumulative.push_back(s.length); }
         require(s.length>0 && std::isfinite(s.length),"invalid_params","Degenerate curve segment");
         path.length+=s.length; segments.push_back(std::move(s));
