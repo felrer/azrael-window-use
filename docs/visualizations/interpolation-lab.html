@@ -85,6 +85,39 @@ dialog p{margin-top:10px}
 }
 @media(max-width:345px){.gallery{grid-template-columns:1fr}}
 @media print{main{padding:0}.gallery{grid-template-columns:repeat(4,1fr)}.controls,.expand{display:none}section{break-inside:avoid}}
+.tuner{padding:19px;background:var(--soft);border-radius:var(--radius);border:1px solid var(--rule)}
+.tuner .row{margin-bottom:16px;gap:10px}
+.tuner h2{font-size:17px}
+.keys{display:flex;flex-wrap:wrap;gap:5px}
+.keys button{padding:5px 10px;font-size:13px;line-height:1.5;font-variant-numeric:tabular-nums}
+.keys button[aria-pressed=true]{background:var(--ink);border-color:var(--ink);color:var(--paper)}
+.params{display:grid;grid-template-columns:1fr 1.25fr minmax(165px,.72fr);gap:clamp(16px,2.7vw,36px)}
+.params label{font-weight:600}
+.params output{float:right;color:var(--alternative);font:bold 16px/1.4 Consolas,monospace}
+.params input[type=range]{display:block;margin:8px 0 9px;width:100%;accent-color:var(--alternative);height:20px}
+.params .keys button{padding:3px 9px;font-size:12px;border-radius:7px}
+.loop label{display:inline-flex;align-items:center;gap:8px}
+.loop p{font-size:13px;margin-top:8px}
+#live{grid-template-columns:repeat(3,minmax(0,1fr));margin:14px 0 10px}
+#live .caption{font-size:13px}
+#live .caption b{font-size:16px}
+#insight{font-size:13px;line-height:1.7;margin-bottom:23px}
+#insight strong{color:var(--ink)}
+@media(max-width:960px){
+  .params{grid-template-columns:1fr 1.3fr}
+  .loop{grid-column:1/-1;display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+  .loop p{margin:0}
+}
+@media(max-width:700px){
+  .params{grid-template-columns:1fr;gap:14px}
+  .tuner{padding:13px}
+  .keys button{font-size:12px;padding:5px 8px}
+  #live{grid-template-columns:repeat(2,minmax(0,1fr))}
+  #live .card:first-child{grid-column:1/-1}
+  #live .card:first-child .drawing{max-height:195px}
+  .loop{gap:4px}
+}
+@media(max-width:345px){#live{grid-template-columns:1fr}}
 </style>
 </head>
 <body>
@@ -101,6 +134,30 @@ dialog p{margin-top:10px}
     <label><input type="checkbox" id="overlay">현행과 겹치기</label>
   </div>
 </header>
+<div class="tuner" role="group" aria-label="Catmull–Rom 실시간 조정">
+  <div class="row">
+    <h2>실시간 조정</h2>
+    <div class="keys" id="presets" role="group" aria-label="추천 조합"></div>
+  </div>
+  <div class="params">
+    <div>
+      <label for="alpha">Alpha · 점 간격</label><output id="alphaValue" for="alpha"></output>
+      <input id="alpha" type="range" min="0" max="1" step="0.01" value="0.5">
+      <div class="keys" id="alphas" role="group" aria-label="Alpha 상수"></div>
+    </div>
+    <div>
+      <label for="tension">Tension · 장력</label><output id="tensionValue" for="tension"></output>
+      <input id="tension" type="range" min="-1" max="1" step="any" value="0">
+      <div class="keys" id="tensions" role="group" aria-label="Tension 상수"></div>
+    </div>
+    <div class="loop">
+      <label><input type="checkbox" id="closed">Closed · 이음새 연결</label>
+      <p>처음과 끝이 같은 획만 순환합니다. 열린 선은 닫지 않습니다.</p>
+    </div>
+  </div>
+</div>
+<div class="gallery" id="live"></div>
+<p id="insight"><strong id="hint"></strong> 원의 네 구간은 길이가 같아 α의 영향이 없습니다. α의 차이는 선화와 계단에서 확인하세요.</p>
 <section>
   <div class="row">
     <div class="tools"><h2><span class="num">01</span>원</h2><p>입력 5개 · 위 → 오른쪽 → 아래 → 왼쪽 → 위</p></div>
@@ -127,7 +184,7 @@ dialog p{margin-top:10px}
   <p class="note">값이 한 번에 바뀌는 그래프라면 모서리를 보존해야 합니다. 이런 경우에는 직선 연결 자체가 정확한 경로입니다.</p>
 </section>
 <footer>
-  <strong>읽는 법</strong>　회색 점선은 원 또는 입력점을 이은 직선, 주황색 점선은 현행 방식입니다.
+  <strong>읽는 법</strong>　회색 점선은 원 또는 입력점을 이은 직선, 주황색 점선은 현행 방식입니다. 상단 세 그림만 조정값을 반영하며, 아래 비교표는 고정입니다.
   현행은 Window Use의 구심 Catmull–Rom(α = 0.5)과 반사 끝점 조건을 따릅니다.
   오른쪽 열은 그림의 의도에 맞춰 방식을 고른 예시이며 자동 판별 결과가 아닙니다.
   <details><summary>오차 계산과 실제 마우스 입력의 차이</summary>
@@ -197,11 +254,13 @@ const scenes = {
   steps:{name:'계단식 그래프', strokes:[{points:steps,corners:steps.map((_,i)=>i)}], methods:['line','current','uniform','corner']}
 };
 const names = {
+  tuned:'실시간 조정',
   line:'직선 연결', current:'현행 Catmull–Rom', closed:'닫힌 Catmull–Rom',
   uniform:'균일 Catmull–Rom', cubic:'3차 베지어', rational:'유리 2차 베지어',
   arc:'원호 보간', corner:'모서리 보존'
 };
 const descriptions = {
+  tuned:'장력 τ는 두 접선의 길이에 1 − τ를 곱합니다. α는 이웃한 두 점 사이 거리의 지수입니다. Closed는 시작점과 끝점이 일치하는 획에만 적용됩니다.',
   line:'각 입력점을 직선으로 연결합니다. 곡률이 없어 직각을 그대로 유지합니다.',
   current:'구심 Catmull–Rom은 점 간 거리의 제곱근으로 간격을 정합니다. 양 끝에 이웃점을 반사하므로 닫힌 모양도 시작과 끝의 접선이 다를 수 있습니다.',
   closed:'현행과 같은 구심 보간이지만 마지막 점 다음에 처음 구간이 이어지도록 이웃점을 순환시킵니다. 이음새의 접선은 맞지만 원호보다 안쪽을 지나갑니다.',
@@ -223,16 +282,20 @@ const center=[200,130];
 // Same tangents as native/multi-pointer/curve-path.hpp, before flattening and pixel rounding.
 function spline(points, i, method, corners=[]) {
   const n=points.length-1, a=points[i], b=points[i+1];
-  const loop=(method==='closed'||method==='corner') && dist(points[0],points[n])===0;
+  const adjusted=method==='tuned';
+  const alpha=adjusted ? tuning.alpha : method==='uniform' ? 0 : .5;
+  const strength=adjusted ? 1-tuning.tension : 1;
+  const closed=adjusted ? tuning.closed : method==='closed'||method==='corner';
+  const loop=closed && dist(points[0],points[n])===0;
   const sharp=j=>method==='corner' && corners.includes(loop ? j%n : j);
   const prev=sharp(i) ? null : points[i-1] ?? (loop ? points[n-1] : null);
   const next=sharp(i+1) ? null : points[i+2] ?? (loop ? points[1] : null);
   if(!prev && !next) return null;
   const p=prev??reflect(a,b), q=next??reflect(b,a);
-  const gap=(x,y)=>method==='uniform' ? 1 : Math.sqrt(dist(x,y));
+  const gap=(x,y)=>dist(x,y)**alpha;
   const h=gap(a,b);
   function tangent(x,y,z,u,v) {
-    return scale(add(sub(scale(sub(y,x),1/u),scale(sub(z,x),1/(u+v))),scale(sub(z,y),1/v)),h/3);
+    return scale(add(sub(scale(sub(y,x),1/u),scale(sub(z,x),1/(u+v))),scale(sub(z,y),1/v)),strength*h/3);
   }
   return [add(a,tangent(p,a,b,gap(p,a),h)),sub(b,tangent(a,b,q,h,gap(b,q)))];
 }
@@ -302,6 +365,7 @@ function format(n) {
   return (n<1e-9 ? '0' : n.toFixed(n<.1 ? 4 : 2))+' px';
 }
 function caption(scene,method) {
+  if(scene==='sketch' && method==='tuned') return tuning.closed ? '순환 이음새' : '반사 끝점';
   if(scene==='sketch') return ['각진 윤곽','구심 · α = 0.5','균일 · α = 0','각과 곡선 분리'][scenes.sketch.methods.indexOf(method)];
   return format(geometry(scene,method).error);
 }
@@ -333,27 +397,77 @@ function result(scene,method,settings) {
   return svg(scene,method,settings)+'<span class="caption">'+labels[scene]+'<b>'+caption(scene,method)+'</b></span>';
 }
 const expand='<svg class="expand" width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><path d="M10 2h4v4m0-4L9 7M6 14H2v-4m0 4 5-5"/></svg>';
+function settings() {
+  return {points:$('points').checked,guide:$('guide').checked,overlay:$('overlay').checked};
+}
+function makeCard(scene,method,title) {
+  const card=document.createElement('button');
+  card.className='card';
+  card.style.setProperty('--line','var(--'+(colors[method]??'alternative')+')');
+  card.setAttribute('aria-label',scenes[scene].name+' · '+names[method]+' 확대, '+labels[scene]+' '+caption(scene,method));
+  card.innerHTML='<span class="label"><span class="dot"></span>'+title+expand+'</span>'+result(scene,method,settings());
+  card.onclick=()=>openDetail(scene,method);
+  return card;
+}
+function drawLive() {
+  $('live').replaceChildren(...Object.entries(scenes).map(([scene,model])=>makeCard(scene,'tuned',model.name)));
+}
 function drawGallery() {
-  const settings={points:$('points').checked,guide:$('guide').checked,overlay:$('overlay').checked};
   scenes.circle.methods[2]=$('variant').value;
   for(const [scene,model] of Object.entries(scenes)) {
-    $(scene).replaceChildren(...model.methods.map(method=>{
-      const card=document.createElement('button');
-      card.className='card';
-      card.style.setProperty('--line','var(--'+(colors[method]??'alternative')+')');
-      card.setAttribute('aria-label',model.name+' · '+names[method]+' 확대, '+labels[scene]+' '+caption(scene,method));
-      card.innerHTML='<span class="label"><span class="dot"></span>'+names[method]+expand+'</span>'+result(scene,method,settings);
-      card.onclick=()=>openDetail(scene,method);
-      return card;
-    }));
+    $(scene).replaceChildren(...model.methods.map(method=>makeCard(scene,method,names[method])));
   }
 }
+// Keep the exact preset in state: a range input can round its numeric value.
+const circleTension=5-4*Math.SQRT2;
+let tuning;
+const presets=[
+  ['현행',.5,0,false],['닫힌 선화',.5,0,true],['원 근사',.5,circleTension,true],
+  ['둥근 윤곽',.5,-.4,true],['계단',.5,1,false]
+];
+const alphaKeys=[[0,'0 균일'],[.5,'0.5 구심'],[1,'1 현 길이']];
+const tensionKeys=[-1,circleTension,-.5,-.3,0,.5,1];
+const showNumber=x=>Number(x.toFixed(6)).toString().replace('-','−');
+function buttons(id,items,caption,apply) {
+  for(const item of items) {
+    const b=document.createElement('button');
+    b.textContent=caption(item);
+    b.onclick=()=>setTuning(apply(item));
+    $(id).append(b);
+  }
+}
+function mark(id,items,selected) {
+  items.forEach((item,i)=>$(id).children[i].setAttribute('aria-pressed',String(selected(item))));
+}
+buttons('presets',presets,p=>p[0],([,alpha,tension,closed])=>({alpha,tension,closed}));
+buttons('alphas',alphaKeys,k=>k[1],([alpha])=>({...tuning,alpha}));
+buttons('tensions',tensionKeys,showNumber,tension=>({...tuning,tension}));
+function setTuning(state) {
+  tuning=state;
+  const {alpha,tension,closed}=state;
+  $('alpha').value=alpha;
+  $('tension').value=tension;
+  $('closed').checked=closed;
+  $('alphaValue').value=showNumber(alpha);
+  $('tensionValue').value=showNumber(tension);
+  mark('presets',presets,([,a,t,c])=>a===alpha && t===tension && c===closed);
+  mark('alphas',alphaKeys,([a])=>a===alpha);
+  mark('tensions',tensionKeys,t=>t===tension);
+  $('hint').textContent=tension===1?'τ = 1이면 접선 길이가 0이 되어 각 구간이 직선이 됩니다.':
+    tension===circleTension && closed?'τ = 5 − 4√2를 적용했습니다. 원호를 3차 곡선으로 근사합니다.':
+    'τ가 작아질수록 접선이 길어져 굴곡이 커집니다.';
+  for(const scene of Object.keys(scenes)) cache.delete(scene+':tuned');
+  drawLive();
+}
+$('alpha').oninput=e=>setTuning({...tuning,alpha:e.target.valueAsNumber});
+$('tension').oninput=e=>setTuning({...tuning,tension:Math.round(e.target.valueAsNumber*1000)/1000});
+$('closed').onchange=e=>setTuning({...tuning,closed:e.target.checked});
 let activeScene;
 function openDetail(scene,method) {
   activeScene=scene;
   $('title').textContent=scenes[scene].name;
   const choices=scene==='circle'?['line','current',...variants,'arc']:scenes[scene].methods;
-  $('method').replaceChildren(...choices.map(k=>new Option(names[k],k)));
+  $('method').replaceChildren(...['tuned',...choices].map(k=>new Option(names[k],k)));
   $('method').value=method;
   $('zoomPoints').checked=$('points').checked;
   $('zoomGuide').checked=$('guide').checked;
@@ -365,11 +479,12 @@ function drawZoom() {
   const method=$('method').value;
   $('zoom').style.setProperty('--line','var(--'+(colors[method]??'alternative')+')');
   $('zoom').innerHTML=result(activeScene,method,{points:$('zoomPoints').checked,guide:$('zoomGuide').checked,overlay:$('zoomOverlay').checked});
-  $('description').textContent=descriptions[method];
+  const values='α '+showNumber(tuning.alpha)+' · τ '+showNumber(tuning.tension)+' · Closed '+(tuning.closed?'ON':'OFF');
+  $('description').textContent=(method==='tuned'?values+' — ':'')+descriptions[method];
 }
 $('close').onclick=()=>$('view').close();
 $('view').onchange=drawZoom;
-$('global').onchange=drawGallery;
+$('global').onchange=()=>{drawLive();drawGallery();};
 $('sketchCount').textContent='별을 두른 고양이 · '+sketch.length+'획';
 for(const key of variants) $('variant').add(new Option(names[key],key));
 $('variant').onchange=drawGallery;
@@ -379,6 +494,7 @@ for(const key of [...variants,'arc']) {
   b.onclick=()=>openDetail('circle',key);
   $('variants').append(b);
 }
+setTuning({alpha:.5,tension:circleTension,closed:true});
 drawGallery();
 </script>
 </body>
