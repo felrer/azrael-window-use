@@ -65,6 +65,8 @@ Window Use는 MCP 클라이언트에 창을 보고 조작하는 도구를 제공
 
 ![점 개수에 따라 클릭, 직선 드래그, 곡선 드래그가 되고 클릭과 텍스트와 단축키를 한 번에 묶을 수 있다](docs/images/gestures.svg)
 
+같은 창에서 순서가 정해진 작업은 [`batch`](docs/architecture.md#selected-window-batch) 한 번으로 처리합니다. 예를 들어 `capture → invoke → wait_for → capture`는 버튼을 누르기 전과 조건을 충족한 뒤의 이미지 두 장을 순서대로 반환합니다. 이미지 대신 요소만 확인하려면 `inspect`를 쓰세요. 중간 화면을 보고 다음 동작을 결정해야 한다면 호출을 나누세요.
+
 좌표 규칙과 시간 제한은 [구조 문서](docs/architecture.md#public-pointer-coordinates-and-gestures)에 있습니다.
 
 ## 여러 에이전트 함께 쓰기

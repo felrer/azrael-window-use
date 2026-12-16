@@ -26,8 +26,14 @@ async function startMcp({ runtime, log, onClient, onClose, transport }) {
     try {
       if (!definitions.some(def => def.name === tool)) throw Object.assign(new Error('지원하지 않는 도구입니다.'), { code:'unsupported_action' });
       const result = await runtime.call(tool, request.params.arguments || {}, extra.signal);
-      log('info','mcp','request_finished',{requestId,tool,durationMs:Date.now()-started});
-      return callResult(result);
+      const response = callResult(result);
+      if (response.isError) {
+        const failure = errorPayload(result.error);
+        log('warn','mcp','request_failed',{requestId,tool,code:failure.code,nativeCode:failure.nativeCode,
+          stage:Number.isInteger(result.error?.stepIndex) ? 'step:'+result.error.stepIndex : failure.stage,
+          durationMs:Date.now()-started});
+      } else log('info','mcp','request_finished',{requestId,tool,durationMs:Date.now()-started});
+      return response;
     } catch (error) {
       const code = /^[a-z_]{1,64}$/.test(error.code || '') ? error.code : 'execution_error';
       const safe = errorPayload(error);

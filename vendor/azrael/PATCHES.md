@@ -1,5 +1,7 @@
 # Standalone adaptations
 
+- Selected-window `batch`: `window-batch.cjs` validates and sequences explicit observations, input groups, selectors and conditions under the window owner's lease and permissions. The MCP bridge publishes only this one-off batch contract and projects ordered PNG blocks separately from metadata. Direct legacy input and inline macro calls retain their private validation and original behavior.
+
 - Curved drag: bounded physical `points` paths use native centripetal Catmull-Rom alpha 0.5 (cyclic neighbors and tension −0.656854 for matching endpoints only), approximate arc-length delivery and whole generated-path bounds preflight. Native/host schemas, desktop observation bounds and exact first-point target resolution preserve single-operation no-replay; original endpoint drag remains available.
 
 - Keyboard reservation and `batch`: native cooperative key/text and single-call click/text/press batches buffer physical keys, restore the pinned user focus/state and reuse the waiting cursor. Public schemas, operation identity and safe metadata projection preserve one execution/no-replay; no keyboard contents are logged. Focus/device/IME limitations remain explicit in architecture and native documentation.

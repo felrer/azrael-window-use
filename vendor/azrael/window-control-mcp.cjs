@@ -48,7 +48,7 @@ function relayMetadata(meta) {
   }
   return selected;
 }
-function toolDefinitions() {
+function toolDefinitions(compatibility = false) {
   // Backends report actual availability and limits through context capabilities.
   if (!['win32','darwin','linux'].includes(process.platform)) return [];
   const selector = {type:'object',properties:{name:{type:'string'},automationId:{type:'string'},controlType:{type:'string'}},anyOf:[{required:['name']},{required:['automationId']}],additionalProperties:false};
@@ -81,14 +81,25 @@ function toolDefinitions() {
       properties.textRange={type:'object',properties:{start:{type:'integer',minimum:0},length:{type:'integer',minimum:1,maximum:4096}},required:['start','length'],additionalProperties:false};
     }
     if(name === 'save_task_macro') {properties.definition = {...definition,required:['schema','id','name','steps']};required.push('definition');}
-    if(name === 'run_task_macro') {properties.definition = definition;properties.macroId = {type:'string'};properties.parameters = {type:'object',additionalProperties:{type:'string',maxLength:32768}};}
+    if (name === 'batch') {
+      properties.steps = require('./window-batch.cjs').stepsSchema(definition);
+      properties.maxMs = {type:'integer',minimum:100,maximum:2000,default:750,description:'Budget per physical input group only, including intervening waits.'};
+      properties.observationId = {type:'string',description:'Fresh image ID for input before the first capture.'};
+      required.push('steps');
+    }
+    if (name === 'run_task_macro') {
+      if (compatibility) properties.definition = definition;
+      else required.push('macroId');
+      properties.macroId = {type:'string'};
+      properties.parameters = {type:'object',additionalProperties:{type:'string',maxLength:32768}};
+    }
     if(name === 'resize') {properties.widthDip = {type:'number',minimum:100,maximum:8192};properties.heightDip = {type:'number',minimum:100,maximum:8192};required.push('widthDip','heightDip');}
     if(name === 'run_size_macro') {properties.macroId = {type:'string'};required.push('macroId');}
     if(name === 'place_window') {properties.minWidth = {type:'integer',minimum:1,maximum:16384,description:'Minimum slot width in physical pixels.'};properties.minHeight = {type:'integer',minimum:1,maximum:16384,description:'Minimum slot height in physical pixels.'};}
     const descriptions = {
-      switched_input:'Use capture-image pixels: top-left (0,0) of the exact observationId, never screen coordinates. Input points:[[x,y],...] automatically clicks for one point, drags straight for two, and follows centripetal Catmull-Rom for 3..32. durationMs is total drag time, 50..2000 (default 300), forbidden for a click. Other actions remain explicit; their location and batch click locations use one-point arrays. Shared Windows foreground, permissions, target bounds, Stop and no-replay guards remain. Capture again after window movement, resize or DPI change and to verify effects.' + ' ' + CURVE_GUIDE + ' ' + BATCH_GUIDE,
+      switched_input:'Use capture-image pixels: top-left (0,0) of the exact observationId, never screen coordinates. Input points:[[x,y],...] automatically clicks for one point, drags straight for two, and follows centripetal Catmull-Rom for 3..32. durationMs is total drag time, 50..2000 (default 300), forbidden for a click. Other actions remain explicit; their locations use one-point arrays. Shared Windows foreground, permissions, target bounds, Stop and no-replay guards remain. Capture again after window movement, resize or DPI change and to verify effects.' + ' ' + CURVE_GUIDE,
       release_switched_input:'Release cooperative mouse routing and tracked model input for this selected target, including while paused. Does not resume a user stop. Call it when a keepFocus:true flow is done.',
-      desktop_input:'Whole-screen input using absolute physical SCREEN pixels from a fresh capture_desktop observationId. points:[[x,y],...] automatically clicks for one point, drags straight for two, and follows centripetal Catmull-Rom for 3..32. durationMs is total drag time, 50..2000 (default 300), forbidden for clicks. Other actions remain explicit and require one location point; batch click steps may specify one point. Separate conversation-only desktop permission is requested automatically. Protected apps remain blocked. Every gesture stays in one verified app surface; no cross-app drag or automatic obstacle avoidance. Never replay partial or unknown input.' + ' ' + CURVE_GUIDE + ' ' + BATCH_GUIDE,
+      desktop_input:'Whole-screen input using absolute physical SCREEN pixels from a fresh capture_desktop observationId. points:[[x,y],...] automatically clicks for one point, drags straight for two, and follows centripetal Catmull-Rom for 3..32. durationMs is total drag time, 50..2000 (default 300), forbidden for clicks. Other actions remain explicit and require one location point. Separate conversation-only desktop permission is requested automatically. Protected apps remain blocked. Every gesture stays in one verified app surface; no cross-app drag or automatic obstacle avoidance. Never replay partial or unknown input.' + ' ' + CURVE_GUIDE,
       release_desktop_input:'Release desktop input and cursor resources without closing apps or restoring revoked authority. No selected target required.',
       context:'Read Window Use availability, observation/control/desktop permissions and concise guidance. No numbered stages. Supply guideVersion to omit unchanged guidance.',
       capture:'Capture the selected window as PNG; default includeUIA:false skips UIA extraction. Set includeUIA:true for a bounded UIA summary with the image under one observationId usable for either element actions or switched_input. Check retrieval coverage; pixels and UIA are sampled sequentially, not atomically. Use inspect for targeted queries or detailed fields. switched_input uses returned image pixels, top-left (0,0), never screen coordinates. coordinateSpace includes image dimensions, physical screenBounds and scale. Re-capture after inspect, movement, resize or DPI changes before pointer input. Fresh references and app permission remain required.',
@@ -103,10 +114,11 @@ function toolDefinitions() {
       press_key:'Send one supported key to the selected window through window messages. Delivery is unverified; inspect and assert its effect. Requires a fresh observation.',
       list_task_macros:'List task definitions and storage revision for the current Azrael workspace. Requires an open workspace; no windowId needed.',
       save_task_macro:'Save a schema 1 task definition with stable id/name in the current Azrael workspace. Requires an open workspace. Use parameter references for runtime values; never save secrets, element IDs, coordinates or native code. No windowId needed.',
-      run_task_macro:'Run either definition or macroId from the current Azrael workspace using an immutable snapshot and string parameters. Maximum 32 steps, 20 seconds total, waits at most 10 seconds. Selectors match exact name or automationId and optional controlType/ancestor, uniquely resolved afresh each step. wait_for/assert need condition; press_key requires explicit postcondition. Unsupported state is an error. Stops on cancellation, revoked permission, changed identity, failed/unknown mutation; never replays. Returns per-step outcomes and final capture when feasible.'
+      batch:BATCH_GUIDE,
+      run_task_macro:'Run a saved macroId from the current Azrael workspace using an immutable snapshot and string parameters. Maximum 32 steps, 20 seconds total, waits at most 10 seconds. Selectors match exact name or automationId and optional controlType/ancestor, uniquely resolved afresh each step. wait_for/assert need condition; press_key requires explicit postcondition. Unsupported state is an error. Stops on cancellation, revoked permission, changed identity, failed/unknown mutation; never replays. Returns per-step outcomes and final capture when feasible.'
     };
     const inputSchema = {type:'object',properties,required,additionalProperties:false};
-    if(name === 'run_task_macro') inputSchema.oneOf = [{required:['definition'],not:{required:['macroId']}},{required:['macroId'],not:{required:['definition']}}];
+    if(compatibility && name === 'run_task_macro') inputSchema.oneOf = [{required:['definition'],not:{required:['macroId']}},{required:['macroId'],not:{required:['definition']}}];
     const description = descriptions[name] || `Window ${name}; requires current app permission and fresh observation references. Follow context guidance.`;
     return {name,description,inputSchema};
   });
@@ -117,7 +129,7 @@ function pipeRequest(pipe, message, { connect = net.createConnection, timeoutMs 
   return new Promise((resolve, reject) => {
     const socket = connect(pipe); const decoder = new StringDecoder('utf8'); let buffer = ''; let receivedBytes = 0; let settled = false; let stage = 'connection';
     const finish = (error, result) => { if (settled) return; settled = true; socket.destroy(); error ? reject(error) : resolve(result); };
-    const uncertainty = () => stage === 'running' && ['invoke','set_value','toggle','select','expand','collapse','scroll','press_key','resize','restore_window','run_size_macro','place_window','run_task_macro','ui_operation'].includes(message.tool) ? { mutationOutcome: 'unknown' } : {};
+    const uncertainty = () => stage === 'running' && ['invoke','set_value','toggle','select','expand','collapse','scroll','press_key','resize','restore_window','run_size_macro','place_window','run_task_macro','batch','ui_operation'].includes(message.tool) ? { mutationOutcome: 'unknown' } : {};
     const timeout = () => windowError(stage === 'approval' ? 'approval_timeout' : 'timeout', stage === 'approval' ? '승인 응답을 아직 받지 못해 대기 시간이 초과됐습니다.' : stage === 'queued' ? '앞선 Window Use 작업을 기다리다 시간이 초과됐습니다.' : 'Window Use 호스트의 응답 대기 시간이 초과됐습니다.', { stage, ...(stage === 'approval' ? { approvalState: 'expired', userResponded: false, actionExecuted: false } : {}), ...uncertainty() });
     socket.setTimeout(timeoutMs, () => finish(timeout()));
     socket.on('connect', () => { stage = 'queued'; socket.write(JSON.stringify(message) + '\n'); });
@@ -184,9 +196,29 @@ function callResult(result) {
   if(result.definition) text.definition = require('./window-task-macros.cjs').definition(result.definition,true);
   if(Array.isArray(result.steps)) text.steps = result.steps.map(s => ({index:s.index,action:s.action,status:s.status}));
   if(result.finalObservation) text.finalObservation = observation(result.finalObservation);
-  const content = [{type:'text',text:JSON.stringify(text)}];
+  const images = [];
+  if (Array.isArray(result.observations)) {
+    text.observations = result.observations.map(item => {
+      const entry = { stepIndex:item.stepIndex, ...observation(item) };
+      if (item.image) {
+        if (item.imageIndex !== images.length || images.length >= 4 ||
+            item.image.mimeType !== 'image/png' || typeof item.image.data !== 'string')
+          throw expectedError('Invalid batch image');
+        entry.imageIndex = images.length;
+        images.push({ type:'image', mimeType:'image/png', data:item.image.data });
+      }
+      return entry;
+    });
+    for (const step of text.steps) {
+      const delivered = result.steps[step.index]?.delivered;
+      if (typeof delivered === 'boolean') step.delivered = delivered;
+    }
+  }
+  const content = [{type:'text',text:JSON.stringify(text)}, ...images];
   const image = result.image || result.finalObservation?.image;
   if(image) {if(image.mimeType !== 'image/png' || typeof image.data !== 'string') throw expectedError('Invalid capture image');content.push({type:'image',mimeType:'image/png',data:image.data});}
+  if (images.length && Buffer.byteLength(JSON.stringify(content)) >= 31 * 1024 * 1024)
+    throw windowError('invalid_request','Batch exceeds MCP response size limit',{mutationOutcome:'unknown'});
   return {content,isError:result.status === 'failed'};
 }
 function createProtocol({ relay = createRelay() } = {}) {
@@ -201,7 +233,7 @@ function createProtocol({ relay = createRelay() } = {}) {
     else if (message.method === 'tools/call') {
       try {
         const params = message.params; if (!params || params.name === 'select_window' || (!TOOLS.includes(params.name) && params.name !== 'ui_operation')) throw expectedError('Unsupported selected-window tool');
-        const args = params.arguments || {}; const definition = toolDefinitions().find(t => t.name === params.name);
+        const args = params.arguments || {}; const definition = toolDefinitions(true).find(t => t.name === params.name);
         if (!definition) throw windowError('unsupported_action', 'Window Use is temporarily available only on Windows.', { actionExecuted: false });
         if (!args || typeof args !== 'object' || Array.isArray(args) || Object.keys(args).some(k => !Object.hasOwn(definition.inputSchema.properties, k)) || definition.inputSchema.required.some(k => !Object.hasOwn(args, k))) throw expectedError('Invalid tool arguments');
         if (definition.inputSchema.required.includes('windowId') && (typeof args.windowId !== 'string' || !args.windowId.length)) throw expectedError('Invalid window ID');

@@ -63,6 +63,8 @@ Pressing buttons and entering values go directly through accessibility features.
 
 ![The number of points selects a click, a straight drag or a curved drag, and a click, text and a shortcut can be batched together](docs/images/en/gestures.svg)
 
+Use [`batch`](docs/architecture.md#selected-window-batch) for a known sequence in one window. For example, `capture → invoke → wait_for → capture` returns two images in order: before the button press and after the condition is met. Use `inspect` instead for elements without an image. Split the call when the next action depends on seeing the result.
+
 Coordinate rules and time limits are in the [architecture document](docs/architecture.md#public-pointer-coordinates-and-gestures).
 
 ## Use several agents together

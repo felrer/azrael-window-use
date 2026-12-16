@@ -3,12 +3,13 @@ const crypto = require('node:crypto');
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const os = require('node:os');
+const batch = require('./window-batch.cjs');
 const tasks = require('./window-task-macros.cjs');
 const { createRegistry, createLeaseCoordinator } = require('./window-control-occupancy.cjs');
 const { createLayout } = require('./window-layout.cjs');
 const ACTIONS = Object.freeze(['invoke', 'setValue', 'toggle', 'select', 'expand', 'collapse', 'scroll']);
-const TOOLS = Object.freeze(['context', 'capture_desktop', 'desktop_input', 'release_desktop_input', 'list_windows', 'inspect', 'press_key', 'list_task_macros', 'save_task_macro', 'run_task_macro', 'capture', 'switched_input', 'release_switched_input', 'status', 'restore_window', 'invoke', 'set_value', 'toggle', 'select', 'expand', 'collapse', 'scroll', 'resize', 'run_size_macro', 'place_window']);
-const OVERLAY_LABELS = Object.freeze({ capture: '화면 확인 중', inspect: '화면 요소 확인 중', invoke: '버튼 실행 중', set_value: '입력값 변경 중', toggle: '전환 중', select: '항목 선택 중', expand: '펼치는 중', collapse: '접는 중', scroll: '스크롤 중', press_key: '키 전달 중', wait_for: '결과 대기 중', assert: '결과 확인 중', resize: '창 크기 변경 중', run_size_macro: '창 크기 변경 중', place_window: '창 배치 중', run_task_macro: '매크로 실행 중' });
+const TOOLS = Object.freeze(['context', 'capture_desktop', 'desktop_input', 'release_desktop_input', 'list_windows', 'inspect', 'press_key', 'list_task_macros', 'save_task_macro', 'run_task_macro', 'batch', 'capture', 'switched_input', 'release_switched_input', 'status', 'restore_window', 'invoke', 'set_value', 'toggle', 'select', 'expand', 'collapse', 'scroll', 'resize', 'run_size_macro', 'place_window']);
+const OVERLAY_LABELS = Object.freeze({ batch: '일괄 실행 중', capture: '화면 확인 중', inspect: '화면 요소 확인 중', invoke: '버튼 실행 중', set_value: '입력값 변경 중', toggle: '전환 중', select: '항목 선택 중', expand: '펼치는 중', collapse: '접는 중', scroll: '스크롤 중', press_key: '키 전달 중', wait_for: '결과 대기 중', assert: '결과 확인 중', resize: '창 크기 변경 중', run_size_macro: '창 크기 변경 중', place_window: '창 배치 중', run_task_macro: '매크로 실행 중' });
 const OBSERVATION_FAILURES = new Set(['stale-element', 'stale-observation', 'unknown-element', 'uia-value-limit',
   'capture-size-changed', 'capture-timeout', 'provider-timeout', 'backend-timeout', 'native-error',
   'capture-device', 'capture-format', 'capture-encode', 'capture-clock', 'capture-size',
@@ -87,7 +88,7 @@ function createWindowOwner({ backend, layoutGrid, authorize, approve, requestPer
   // agent windows stay out of the user priority cells without relying on the
   // model. A window the user later moves keeps its reservation and is not
   // moved again. When no slot is free the action continues where the window is.
-  const AUTO_PLACE = new Set(['switched_input', 'invoke', 'set_value', 'toggle', 'select', 'expand', 'collapse', 'scroll', 'press_key', 'run_task_macro']);
+  const AUTO_PLACE = new Set(['switched_input', 'invoke', 'set_value', 'toggle', 'select', 'expand', 'collapse', 'scroll', 'press_key', 'run_task_macro', 'batch']);
   async function autoPlace(b, thread, generation, tool) {
     if (process.platform !== 'win32' || !AUTO_PLACE.has(tool) || b.autoPlaced) return undefined;
     b.autoPlaced = true;
@@ -211,11 +212,14 @@ function createWindowOwner({ backend, layoutGrid, authorize, approve, requestPer
   async function guard(b, thread, generation) {
     if (disposed || isCancelled(thread) || !hasBinding(thread,b) || b.generation !== generation) fail('Operation cancelled');
     if (!await authorize({ ...b.identity }, thread, { permission: b.operationPermission || 'observation', operation: b.operation || 'status' })) { pause(b, 'error'); b.generation++; releaseQuietly(thread); occupancy.publish(); throw windowError('permission_denied','Window Use authorization required or revoked'); }
-    if (disposed || !hasBinding(thread,b) || b.generation !== generation) fail('Operation cancelled');
+    if (disposed || isCancelled(thread) || !hasBinding(thread,b) || b.generation !== generation) fail('Operation cancelled');
   }
   async function request(b, thread, generation, method, params = {}) {
     await guard(b, thread, generation);
-    if(['act','resize','restore','place'].includes(method) && !await authorize({...b.identity},thread,{permission:'control',operation:method})) fail('Application authorization revoked');
+    if (['act','resize','restore','place'].includes(method)) {
+      if (!await authorize({...b.identity},thread,{permission:'control',operation:method})) fail('Application authorization revoked');
+      if (disposed || isCancelled(thread) || !hasBinding(thread,b) || b.generation !== generation) fail('Operation cancelled');
+    }
     let result;
     try { result = await backend.request(method, { ...params, window: { ...b.identity } }); }
     catch (error) {
@@ -312,6 +316,73 @@ function createWindowOwner({ backend, layoutGrid, authorize, approve, requestPer
       }
     }
   }
+  async function sendInput(b, thread, generation, args) {
+    const observation=b.observation;
+    if(!observation || observation.kind!=='image' || observation.generation!==generation || observation.id!==args.observationId) throw windowError('state_changed','Fresh image capture required',{actionExecuted:false,observationRequired:true});
+    if(switchedReleases.has(thread)) await switchedReleases.get(thread);
+    let dispatched=false;
+    const check=async()=>{await guard(b,thread,generation);const current=await request(b,thread,generation,'status');if(b.state==='paused') fail('Selected window paused');if(!sameGeometry(observation.geometry,current.captureGeometry)){b.observation=null;throw windowError('state_changed','Window moved, resized or changed DPI; capture again',{...(dispatched?{mutationOutcome:'unknown'}:{actionExecuted:false}),observationRequired:true,recovery:'observe_again'});}};
+    const packet=imageToScreen(args.input,observation.geometry);
+    b.observation=null;
+    try {
+      await check();
+      dispatched=true;
+      const result=await switchedInput.input(thread,{...b.identity},packet,check);
+      await check();b.used=true;
+      return {...view(b),delivery:'switchedInput',verified:false,observationRequired:true,inputResult:result,...(typeof result?.delivered==='boolean'?{delivered:result.delivered}:{})};
+    } catch(error) {if(bindings.get(thread)===b) {b.generation++;pause(b,'error');}return await failSwitched(thread,error);}
+  }
+
+  // Share the macro's exact guard, inspection and visualization route. Never
+  // reenter owner.call() under the same lease/serial queue.
+  function sequenceIO(b, thread, generation, unified = false) {
+    const check = () => guard(b,thread,generation);
+    const verify = () => ready(b,thread,generation,false);
+    // Every observe/inspect request checks authorization and revalidates the
+    // returned identity and minimized state. Don't repeat status between reads.
+    let started = false;
+    async function beforeRead() {
+      if (!unified || !started || b.state !== 'ready') await verify();
+      started = true;
+    }
+    return {
+      guard:check, verify,
+      cancel() {
+        if (hasBinding(thread,b) && b.generation === generation) {
+          b.generation++;
+          pause(b,'error');
+        }
+      },
+      current: id => b.generation === generation && b.observation?.id === id,
+      invalidate() { if (b.generation === generation) b.observation = null; },
+      async inspect() { await beforeRead(); return inspect(b,thread,generation,{mode:'task'}); },
+      async summary() { await beforeRead(); return inspect(b,thread,generation,{mode:'summary'}); },
+      async capture(includeUIA) {
+        await beforeRead();
+        return observe(b,thread,generation,includeUIA ? {includeUIA:true} : {});
+      },
+      async input(input, observationId) {
+        await verify();
+        const response = await sendInput(b,thread,generation,{input,observationId});
+        return response.inputResult;
+      },
+      async act(params) {
+        await verify();
+        const observation = b.observation;
+        if (!observation || observation.id !== params.observationId || !observation.ids.has(params.elementId))
+          fail('Fresh selected-window observation required');
+        const finishVisual = await visualizeAction?.(thread,{...b.identity},params,params.action,check);
+        try {
+          await check();
+          b.observation = null;
+          await request(b,thread,generation,'act',params);
+          b.used = true;
+        }
+        finally { try { await finishVisual?.(); } catch (error) { onOverlayError(thread,error); } }
+      }
+    };
+  }
+
   async function bindInternal(thread, selected, windowId, manual = true) {
     str(thread); const identity = descriptor(selected);
     const previousDefault=bindings.get(thread), previous=allBindings().find(b=>b.thread===thread&&same(b.identity,identity));if(previous){previous.generation++;previous.observation=null;scopedBindings.delete(previous.targetId);windowId ||= previous.targetId;}
@@ -428,9 +499,17 @@ function createWindowOwner({ backend, layoutGrid, authorize, approve, requestPer
         const b=scopedBindings.get(args.windowId);if(!b || b.thread!==thread)return Promise.reject(expectedError('Stale or forged target'));return withLease(thread,b.identity,false,()=>checkCancelled(thread),()=>serial(async()=>{b.generation++;b.observation=null;await releaseSwitched(thread);const {targetId,...result}=view(b);return {...result,detached:true};}));
       }
       if (['list_windows','list_task_macros','save_task_macro'].includes(tool)) return discovery(thread,tool,args);
+      let plan;
       const action = tool === 'set_value' ? 'setValue' : tool === 'press_key' ? 'pressKey' : tool;
       try {
         const allowed = ['windowId']; const required = ['windowId'];
+        if (tool === 'batch') {
+          allowed.push('steps','observationId','maxMs');
+          required.push('steps');
+          if (args?.observationId !== undefined) str(args.observationId);
+          plan = batch.prepare(args);
+          args = { ...args, steps:plan.steps };
+        }
         if(tool === 'capture') {allowed.push('includeUIA');if(Object.hasOwn(args,'includeUIA') && typeof args.includeUIA !== 'boolean') throw windowError('invalid_request','includeUIA must be boolean');}
         if(tool === 'switched_input') {allowed.push('observationId','input');required.push('observationId','input');str(args.observationId);if(!switchedInput)throw windowError('unsupported_action','Switched input runtime is unavailable');args={...args,input:normalizeInput(args.input)};}
         if(tool === 'inspect') { allowed.push('mode','query','scope','limit','observationId','elementId','fields','textRange','baseObservationId'); validateInspect(args); }
@@ -455,15 +534,24 @@ function createWindowOwner({ backend, layoutGrid, authorize, approve, requestPer
       let b; try { str(args.windowId); const identity=candidates.get(thread)?.get(args.windowId); b=scopedBindings.get(args.windowId); if(!identity || (b && b.thread!==thread))fail('Stale or forged window ID'); if(!b){const stopped=(userStoppedTargets.get(thread)||[]).some(w=>same(w,identity));b={thread,identity,window:identity,targetId:args.windowId,state:stopped?'paused':'selected',userStopped:stopped,pauseReason:stopped?'user_stopped':undefined,generation:0,observation:null};scopedBindings.set(args.windowId,b);} } catch (e) { return Promise.reject(e); }
       const generation = b.generation;
       let placement;
-      const control=!['capture','inspect','status'].includes(tool);
+      const control=plan ? plan.control : !['capture','inspect','status'].includes(tool);
       return withLease(thread,b.identity,control,()=>{checkCancelled(thread);if(!hasBinding(thread,b)||b.generation!==generation)fail('Operation cancelled');if(b.userStopped&&control)fail('User stop requires explicit resume');},lease=>serial(async () => {
-        b.requestLease={epoch:lease.epoch,usable:lease.usable};
         if(control && b.observation && (!b.observation.lease?.usable || b.observation.lease.epoch!==lease.epoch))b.observation=null;
-        b.operation = tool; b.operationPermission = ['capture','inspect','status'].includes(tool) ? 'observation' : 'control';
+        b.operation = tool; b.operationPermission = control ? 'control' : 'observation';
         if (Object.hasOwn(args, 'windowId') && args.windowId !== b.targetId) fail('Stale or forged target');
         if (disposed || !hasBinding(thread,b) || b.generation !== generation) fail('Operation cancelled');
         if (b.userStopped && b.operationPermission === 'control') fail('User stop requires explicit resume');
-        if (approve) await approve({...b.identity},thread,{permission:b.operationPermission,switchedInput:tool==='switched_input'});
+        if (plan) {
+          const caps = { ...backend.capabilities, ...await backend.getCapabilities?.() };
+          const refusal = batch.unsupported(plan.steps, batch.capabilities(caps, switchedInput));
+          if (refusal) return refusal;
+          if (plan.missingImage) throw windowError('invalid_request','Input group requires a current observationId or earlier capture',{actionExecuted:false});
+          if (disposed || isCancelled(thread) || !hasBinding(thread,b) || b.generation !== generation) fail('Operation cancelled');
+          if (caps.guiSessionAvailable === false || (caps.screenCaptureAllowed === false && plan.steps.some(s => s.action === 'capture')) ||
+              (caps.accessibilityTrusted === false && plan.steps.some(s => !['capture','wait'].includes(s.action))))
+            throw windowError('permission_denied','Batch requires an active session and corresponding OS permissions',{actionExecuted:false});
+        }
+        if (approve) await approve({...b.identity},thread,{permission:b.operationPermission,switchedInput:tool==='switched_input' || !!plan?.groups.size});
         await guard(b, thread, generation);
         if (tool === 'status') { await request(b, thread, generation, 'status'); const macros = await locked(readMacros); await guard(b, thread, generation); return { ...view(b), macros }; }
         if (tool === 'restore_window') {
@@ -487,40 +575,44 @@ function createWindowOwner({ backend, layoutGrid, authorize, approve, requestPer
           return { ...view(b), restored, observationRequired: true };
         }
         if (b.state === 'paused') { if(b.userStopped || b.pauseReason === 'user_stopped')fail('User stop requires explicit resume'); if (b.pauseReason === 'minimized') throw minimizedError(b); }
+        b.requestLease={epoch:lease.epoch,usable:lease.usable};
+        let overlayHidden = !!plan && !control;
         b.running = true; occupancy.publish();
         try {
-        if(b.operationPermission === 'control') {
+        const begin = async () => {
+          if (!control) return;
           try {await showOverlay(b, thread, generation, tool);}
           catch(error) {if(tool==='switched_input') {b.generation++;pause(b,'error');return await failSwitched(thread,error);}throw error;}
           placement = await autoPlace(b, thread, generation, tool);
           // Pointer input uses image pixels of the earlier capture, which no
           // longer match after the move; element actions stay valid.
-          if (placement?.placed && tool === 'switched_input') { b.observation = null; throw windowError('state_changed', 'Window Use placed this window into agent cells ' + placement.cells.join(', ') + ' before the first input; nothing was sent. Capture again and use the new image.', { actionExecuted: false, observationRequired: true, recovery: 'observe_again' }); }
+          if (placement?.placed && (tool === 'switched_input' || plan?.usesInitialImage)) { b.observation = null; throw windowError('state_changed', 'Window Use placed this window into agent cells ' + placement.cells.join(', ') + ' before the first input; nothing was sent. Capture again and use the new image.', { actionExecuted: false, observationRequired: true, recovery: 'observe_again' }); }
+        };
+        if (plan) {
+          const io = sequenceIO(b,thread,generation,true);
+          io.begin = begin;
+          io.progress = (index, action) => control && showOverlay(b,thread,generation,action,(index+1)+'/'+plan.steps.length+' · ');
+          const result = await batch.run(plan,io);
+          if (result.observations.length) {
+            if (control) await hideOverlay(b,generation);
+            overlayHidden = true;
+            await guard(b,thread,generation);
+          }
+          return { ...result, occupancy:occupancyOf(b.identity,thread) };
         }
+        await begin();
         if (tool === 'run_task_macro') {
           const stored = args.definition ? null : await taskStore.read(); const snapshot = args.definition || stored.macros.find(m => m.id === args.macroId);if(!snapshot) fail('Unknown task macro');
-          const result = await tasks.run(snapshot,args.parameters,{progress:async ({index,total,action,phase}) => showOverlay(b,thread,generation,phase === 'verifying' ? 'assert' : action,(index+1)+'/'+total+' · '),cancel:() => {if(hasBinding(thread,b) && b.generation === generation) {b.generation++;pause(b,'error');}},guard:() => guard(b,thread,generation),inspect:async() => {await ready(b,thread,generation,false);return inspect(b,thread,generation,{mode:'task'});},capture:async() => {await ready(b,thread,generation,false);return observe(b,thread,generation);},act:async params => {await ready(b,thread,generation,false);const observation = b.observation;if(!observation || observation.id !== params.observationId || !observation.ids.has(params.elementId)) fail('Fresh selected-window observation required');const finishVisual=await visualizeAction?.(thread,{...b.identity},params,params.action,()=>guard(b,thread,generation));b.observation = null;try{await request(b,thread,generation,'act',params);b.used = true;}finally{try{await finishVisual?.();}catch(error){onOverlayError(thread,error);}}}});
+          const result = await tasks.run(snapshot,args.parameters,{
+            ...sequenceIO(b,thread,generation),
+            progress:({index,total,action,phase}) => showOverlay(b,thread,generation,phase === 'verifying' ? 'assert' : action,(index+1)+'/'+total+' · ')
+          });
           return {...result,occupancy:occupancyOf(b.identity,thread),...(stored ? {revision:stored.revision,macroId:args.macroId} : {})};
         }
         await ready(b, thread, generation, false);
         if (tool === 'capture') return await observe(b, thread, generation, Object.hasOwn(args,'includeUIA') ? {includeUIA:args.includeUIA} : {});
         if (tool === 'inspect') { const {windowId,...options}=args; return await inspect(b,thread,generation,options); }
-        if (tool === 'switched_input') {
-          const observation=b.observation;
-          if(!observation || observation.kind!=='image' || observation.generation!==generation || observation.id!==args.observationId) throw windowError('state_changed','Fresh image capture required');
-          if(switchedReleases.has(thread)) await switchedReleases.get(thread);
-          let dispatched=false;
-          const check=async()=>{await guard(b,thread,generation);const current=await request(b,thread,generation,'status');if(b.state==='paused') fail('Selected window paused');if(!sameGeometry(observation.geometry,current.captureGeometry)){b.observation=null;throw windowError('state_changed','Window moved, resized or changed DPI; capture again',{...(dispatched?{mutationOutcome:'unknown'}:{actionExecuted:false}),observationRequired:true,recovery:'observe_again'});}};
-          const packet=imageToScreen(args.input,observation.geometry);
-          b.observation=null;
-          try {
-            await check();
-            dispatched=true;
-            const result=await switchedInput.input(thread,{...b.identity},packet,check);
-            await check();b.used=true;
-            return {...view(b),delivery:'switchedInput',verified:false,observationRequired:true,inputResult:result,...(typeof result?.delivered==='boolean'?{delivered:result.delivered}:{})};
-          } catch(error) {if(bindings.get(thread)===b) {b.generation++;pause(b,'error');}return await failSwitched(thread,error);}
-        }
+        if (tool === 'switched_input') return await sendInput(b,thread,generation,args);
         if (ACTIONS.includes(action) || action === 'pressKey') {
           const observation = b.observation;
           if (!observation || observation.generation !== generation || observation.id !== args.observationId || !observation.ids.has(args.elementId)) fail('Fresh selected-window observation required');
@@ -543,7 +635,7 @@ function createWindowOwner({ backend, layoutGrid, authorize, approve, requestPer
         for (const step of steps) { await guard(b, thread, generation); await ready(b, thread, generation, false); await request(b, thread, generation, 'resize', step); result = await observe(b, thread, generation); }
         return result;
         }
-        finally { await hideOverlay(b, generation); b.running = false; b.requestLease=null; occupancy.publish(); }
+        finally { if (!overlayHidden) await hideOverlay(b, generation); b.running = false; b.requestLease=null; occupancy.publish(); }
       })).then(result=>{if(!plain(result))return result;const {targetId,...publicResult}=result;return placement?{...publicResult,placement}:publicResult;});
     },
   };

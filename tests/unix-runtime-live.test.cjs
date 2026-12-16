@@ -17,7 +17,8 @@ test('native Unix runtime exposes real capabilities through SDK and keeps Stop e
  const client=new Client({name:'Native platform acceptance',version:'1'});
  t.after(async()=>{await client.close();await server.close();await runtime.dispose();permissions.dispose();fs.rmSync(directory,{recursive:true});assert.equal(fs.existsSync(directory),false);});
  await client.connect(clientTransport);
- const tools=await client.listTools();assert.equal(tools.tools.length,26);assert.ok(tools.tools.some(x=>x.name==='inspect'));
+ const tools=await client.listTools();assert.equal(tools.tools.length,27);assert.ok(tools.tools.some(x=>x.name==='inspect'));
+ assert.equal(tools.tools.filter(x=>x.name==='batch').length,1);
  const json=r=>JSON.parse(r.content.find(x=>x.type==='text').text);
  const response=await client.callTool({name:'context',arguments:{}});assert.ok(!response.isError,JSON.stringify(json(response)));
  const context=json(response);assert.equal(context.capabilities.desktopCapture,false);assert.equal(context.capabilities.desktopControl,false);assert.equal(context.capabilities.independentPointer,false);

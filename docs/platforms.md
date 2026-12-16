@@ -4,6 +4,19 @@ Status: `partial`. Tauri 0.2.0 Windows x64 passed packaged UI/MCP and real coord
 
 ## Common contract
 
+The [selected-window batch](architecture.md#selected-window-batch) has one MCP name and schema on all platforms. The service chooses the backend, not the caller. Check `context.capabilities.batch` and OS permission/session fields. A known unsupported step rejects the whole sequence before input; support for a specific element still depends on its live accessibility patterns.
+
+| Batch capability | Windows x64 | macOS | Linux X11 | Linux Wayland |
+| --- | --- | --- | --- | --- |
+| `elements` (inspect, conditions, semantic actions) | UIA | AX | AT-SPI | AT-SPI |
+| `capture` | Yes | Screen Recording required | Compositor required | No |
+| `combinedCapture` (`includeUIA:true`) | Yes | No | No | No |
+| `physicalInput` (click, text, press) | Yes | No | No | No |
+| `pressKey` (semantic press_key) | Yes | No | Yes | No |
+| `scroll` (element) | Yes | No | Yes | Yes |
+
+Where combined capture is unavailable, request separate `capture` and `inspect` steps if both are supported. Only the second observation can supply current references.
+
 One shared service owns settings, Stop, approvals and cosmetic Agent cursors. Connections retain separate observations, approvals and window leases. Native helpers use bounded JSON-lines, verified platform/architecture manifests and file hashes. No failed or uncertain mutation is replayed. Executable identities are case-preserving absolute POSIX paths on Unix; Windows keeps its existing normalization and input engine.
 
 `context.capabilities` reports native features and OS permission/session readiness. Model-visible tool schemas stay consistent; unsupported operations return typed failures before input. `inspect` reads accessibility data, while `capture` is image-only unless `includeUIA:true` is supplied. Capture and accessibility use the same observation contract. Password content and stale identities remain excluded.

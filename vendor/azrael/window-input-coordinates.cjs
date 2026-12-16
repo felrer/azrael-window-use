@@ -7,12 +7,12 @@ const reject = message => { throw windowError('invalid_request', message, { acti
 const coordinate = desktop => ({ type:'integer', minimum:desktop?-100000:0, maximum:desktop?100000:16383 });
 const keepFocus={type:'boolean',description:'Keep the target in front after this input until release_switched_input or 30s. Set true whenever the next step depends on state that user input could disturb: a text field you just focused and will type into next, or an opened menu, dropdown, popup or tab that closes on outside input. Omitted or false: focus returns to the user window immediately. A physical key from the user returns focus to the user window at once and a physical click keeps the user choice; observe again before continuing.'};
 const points = (desktop,min=1,max=32) => ({type:'array',minItems:min,maxItems:max,items:{type:'array',minItems:2,maxItems:2,items:coordinate(desktop)}});
-function inputSchema(desktop=false) {
+function inputSchema(desktop=false,legacy=false) {
   const definitions=native.toolDefinitions();
   const operationId=definitions.find(d=>d.name==='click').inputSchema.properties.operationId;
   const click={type:'object',properties:{points:points(desktop,1,1),button:{type:'string',enum:['left','right','middle']},operationId,keepFocus},required:['points'],additionalProperties:false};
   const drag={type:'object',properties:{points:points(desktop,2,32),button:{type:'string',enum:['left']},durationMs:{type:'integer',minimum:50,maximum:2000},operationId,keepFocus},required:['points'],additionalProperties:false};
-  const variants=definitions.filter(d=>['status','collaboration','scroll','press','text','batch'].includes(d.name)).map(d=>{
+  const variants=definitions.filter(d=>['status','collaboration','scroll','press','text'].includes(d.name) || (legacy && d.name==='batch')).map(d=>{
     const properties={action:{type:'string',enum:[d.name]},...structuredClone(d.inputSchema.properties)};
     delete properties.pointerId;delete properties.x;delete properties.y;
     properties.points=points(desktop,1,1);
@@ -28,7 +28,7 @@ function inputSchema(desktop=false) {
   return {oneOf:[click,drag,...variants]};
 }
 function normalizeInput(input,desktop=false) {
-  try { native.validateArguments({inputSchema:inputSchema(desktop)},input); }
+  try { native.validateArguments({inputSchema:inputSchema(desktop,true)},input); }
   catch(error) { reject(error.message); }
   const {points:anchors,...rest}=input;
   if(!input.action) {
