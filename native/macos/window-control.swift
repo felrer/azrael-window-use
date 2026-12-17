@@ -301,7 +301,10 @@ final class Backend {
         guard CGPreflightScreenCaptureAccess() else { throw Failure("permission_denied", "Enable Screen Recording for the Window Use helper in System Settings") }
         guard #available(macOS 14.0, *) else { throw Failure("capture-unsupported", "Selected-window capture requires macOS 14 or newer") }
         let content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: false)
-        guard let target = content.windows.first(where: { $0.windowID == w.number && $0.owningApplication?.processID == w.descriptor["pid"] as? Int32 }) else { throw Failure("window-closed", "Window not available to ScreenCaptureKit") }
+        guard let pid = w.descriptor["pid"] as? Int, let owner = pid_t(exactly: pid),
+              let target = content.windows.first(where: { $0.windowID == w.number && $0.owningApplication?.processID == owner }) else {
+            throw Failure("window-closed", "Window not available to ScreenCaptureKit")
+        }
         let width = w.descriptor["widthPx"] as! Int, height = w.descriptor["heightPx"] as! Int
         guard width > 0, height > 0, width <= 16384, height <= 16384, width * height <= 16_000_000 else { throw Failure("capture-size", "Selected window exceeds capture bounds") }
         let config = SCStreamConfiguration()
@@ -318,6 +321,8 @@ final class Backend {
         observation = Observation(id: oid, identity: w.identity, rect: w.rect, refs: [:])
         return ["window": after.descriptor, "observationId": oid,
                 "elements": [], "elementsTruncated": false, "retrieval": ["mode": "image", "coverage": "image-only", "returnedCount": 0],
+                "captureGeometry": ["originX": Int(w.rect.minX.rounded()), "originY": Int(w.rect.minY.rounded()),
+                                    "widthPx": width, "heightPx": height, "dpi": 96],
                 "widthPx": width, "heightPx": height, "dpi": 96, "frameTimestamp": String(DispatchTime.now().uptimeNanoseconds),
                 "image": ["mimeType": "image/png", "data": data.base64EncodedString()]]
     }

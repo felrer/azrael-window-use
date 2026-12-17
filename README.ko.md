@@ -99,7 +99,10 @@ Window Use는 MCP 클라이언트에 창을 보고 조작하는 도구를 제공
 
 ## 지원 환경
 
-배포 파일은 **Windows x64**용이며 WebView2가 필요합니다. macOS와 Linux는 소스로만 제공합니다. Linux는 Ubuntu 24.04의 가상 화면(X11, GNOME Wayland)에서 동작을 확인했고, macOS는 실제 화면에서의 동작을 아직 검증하지 않았습니다.
+Windows x64는 WebView2가 필요합니다. 위 설치 예시는 Windows용입니다. 다른 운영체제에서는 [최신 릴리스](https://github.com/felrer/azrael-window-use/releases/latest)의 해당 압축 파일 전체를 풀고 아래 실행 파일의 절대 경로에 `--mcp`를 사용합니다.
+
+- macOS 14 이상 Apple Silicon (`darwin-arm64`): `WindowUseHost.app/Contents/MacOS/azrael-window-use`. 손쉬운 사용과 화면 기록 권한이 별도로 필요합니다. 임시 서명이며 Apple 공증을 받지 않았습니다.
+- Linux x64 (`linux-x64`, Ubuntu 24.04 기준): `WindowUseMCP`. WebKitGTK 4.1, Python 3, PyGObject, AT-SPI 2, GTK 3 및 Pillow가 필요합니다. X11 캡처에는 합성기와 XComposite가 필요합니다. Wayland에서는 캡처를 지원하지 않습니다.
 
 | 기능 | Windows | macOS | Linux X11 | Linux Wayland |
 | --- | :---: | :---: | :---: | :---: |

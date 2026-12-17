@@ -97,7 +97,10 @@ Settings and Stop apply to every connection, while approvals and cursors are sep
 
 ## Supported platforms
 
-The release is for **Windows x64** and requires WebView2. macOS and Linux are available as source only. Linux has been checked on Ubuntu 24.04 virtual displays (X11 and GNOME Wayland); macOS has not yet been verified on a real desktop.
+Windows x64 requires WebView2. The setup example above is for Windows. For other systems, extract the entire matching archive from the [latest release](https://github.com/felrer/azrael-window-use/releases/latest) and use the absolute path to the executable below with `--mcp`.
+
+- macOS 14+ on Apple Silicon (`darwin-arm64`): `WindowUseHost.app/Contents/MacOS/azrael-window-use`. Accessibility and Screen Recording require separate grants. Ad-hoc signed, not notarized.
+- Linux x64 (`linux-x64`, Ubuntu 24.04 baseline): `WindowUseMCP`. Requires WebKitGTK 4.1, Python 3, PyGObject, AT-SPI 2, GTK 3 and Pillow. X11 capture needs a compositor and XComposite. Wayland capture is unsupported.
 
 | Feature | Windows | macOS | Linux X11 | Linux Wayland |
 | --- | :---: | :---: | :---: | :---: |
